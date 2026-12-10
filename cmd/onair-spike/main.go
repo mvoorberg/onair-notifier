@@ -1,5 +1,5 @@
 // onair-spike is the Phase 0 experiment for OnAir Notifier: it prints every
-// microphone and camera "in use" change on this Mac, and what the notifier
+// microphone and camera "in use" change on this computer (macOS or Windows), and what the notifier
 // would tell the sign after debouncing. It sends nothing anywhere.
 //
 //	go run ./cmd/onair-spike                  # mic or camera, 2s on, 15s off
@@ -43,7 +43,7 @@ func main() {
 	on := flag.Duration("on", 2*time.Second, "how long a device must stay in use before ON AIR")
 	off := flag.Duration("off", 15*time.Second, "how long everything must stay idle before off")
 	poll := flag.Duration("poll", 2*time.Second, "backstop poll interval (0 turns it off)")
-	apps := flag.Bool("apps", true, "show which apps hold the mic (macOS 14.4+)")
+	apps := flag.Bool("apps", true, "show which apps hold the mic (macOS 14.4+, Windows)")
 	flag.Parse()
 	if *mode != "mic-or-camera" && *mode != "camera" {
 		fmt.Fprintln(os.Stderr, "-mode must be mic-or-camera or camera")
@@ -187,7 +187,10 @@ func micApps() string {
 	}
 	parts := make([]string, len(list))
 	for i, a := range list {
-		parts[i] = fmt.Sprintf("%s (pid %d)", a.BundleID, a.PID)
+		parts[i] = a.BundleID
+		if a.PID != 0 {
+			parts[i] += fmt.Sprintf(" (pid %d)", a.PID)
+		}
 	}
 	return strings.Join(parts, ", ")
 }

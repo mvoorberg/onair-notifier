@@ -1,11 +1,11 @@
-//go:build !darwin || !cgo
+//go:build (!darwin || !cgo) && !windows
 
 package detect
 
 import "errors"
 
-// ErrUnsupported: Phase 0 detects on macOS only (built with cgo).
-var ErrUnsupported = errors.New("detection is macOS-only in this spike (and needs cgo)")
+// ErrUnsupported: Phase 0 detects on macOS (built with cgo) and Windows only.
+var ErrUnsupported = errors.New("detection works on macOS (built with cgo) and Windows only in this spike")
 
 // Start begins watching devices. Events arrive on the returned channel.
 func Start() (<-chan Event, error) { return nil, ErrUnsupported }

@@ -59,7 +59,7 @@ type Event struct {
 // Key identifies a device across events.
 func (e Event) Key() string { return fmt.Sprintf("%s/%d", e.Kind, e.ID) }
 
-// App is a process that has a microphone open (macOS 14.4 and later only).
+// App is a process that has a microphone open (macOS 14.4 and later, and Windows).
 type App struct {
 	PID      int
 	BundleID string

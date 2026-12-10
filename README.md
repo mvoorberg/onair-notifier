@@ -38,11 +38,34 @@ tccutil reset Microphone com.apple.Terminal   # or com.googlecode.iterm2, etc.
 tccutil reset Camera com.apple.Terminal
 ```
 
+## Run the Phase 0 spike (Windows)
+
+Pure Go, no cgo or C compiler needed. You need Go 1.23+ (`winget install GoLang.Go`), then the
+same commands work in PowerShell:
+
+```powershell
+go run ./cmd/onair-spike
+go run ./cmd/onair-spike -mode camera
+```
+
+Windows needs no permission to watch: the spike never opens a device, so nothing appears under
+Settings → Privacy & security → Microphone / Camera. How it detects:
+
+- **Microphones:** WASAPI audio sessions. A mic is in use while any app's capture session on it is
+  Active. Windows calls back on session and device changes; the poll re-reads every session. The
+  apps line names each process (`chrome.exe (pid 1234)`).
+- **Cameras:** Media Foundation's sensor activity monitor (Windows 10 1703+), which reports which
+  processes stream from each camera. It works only by callback, so **cameras have no backstop poll**.
+
+The plan's registry privacy log (`CapabilityAccessManager\ConsentStore`) is not used. Windows 11
+26H2 no longer updates it: usage moved to an admin-only database.
+
 ## Layout
 
 ```
 cmd/onair-spike/            the Phase 0 command-line experiment
-internal/detect/            Detector: detect_darwin.m (Core Audio + CoreMediaIO, via cgo)
+internal/detect/            Detector: detect_darwin.m (Core Audio + CoreMediaIO, via cgo);
+                            *_windows.go (WASAPI + Media Foundation, pure Go COM)
 internal/debounce/          on/off settle times (tested: go test ./...)
 ```
 
