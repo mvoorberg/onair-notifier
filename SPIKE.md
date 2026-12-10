@@ -88,10 +88,12 @@ Integrated Camera (`/dev/video0`–`video3`; PipeWire also lists it as two `Vide
 1. **Permission:** none needed. PipeWire state and `/proc/*/fd` are readable for your own
    processes, and inotify watches the device files without opening them.
 2. **Listeners:** after one fix (below), every mic and camera change came from the listener; the
-   2 s poll found nothing MISSED. ______ (needs real calls)
-3. **Default mode:** ______
-4. **Mic apps list:** named the capturing program (`pw-record`). ______
-5. **Timings:** ______
+   2 s poll found nothing MISSED, in the scripted checks and in a real Google Meet call (14 of 14).
+3. **Default mode:** "mic or camera". In the Meet call the camera went off for the last 34 s
+   while the mic stayed in use: "camera only" would have dropped the sign mid-call.
+4. **Mic apps list:** named the capturing program (`pw-record`, `chrome (pid 6236)`).
+5. **Timings:** 2 s on filtered every one of Meet's short camera and mic opens before and while
+   joining (0.05–0.5 s each); 15 s off ended exactly 15 s after leaving. ______ (more calls)
 
 ## Scripted checks (2026-12-10)
 | Case | Mic | Camera | Listener / MISSED | Apps line | Notes |
@@ -100,9 +102,44 @@ Integrated Camera (`/dev/video0`–`video3`; PipeWire also lists it as two `Vide
 | `/dev/video0` held open by a process (`sleep 3 < /dev/video0`), ×4 | | IN USE at once, idle at close | listener (10 of 10 events, 0 MISSED) | n/a | the line names the holder: `by sleep (pid)` |
 | Camera, then mic | ✓ | ✓ | listener | | ON AIR 1 s after each (shortened `-on 1s -off 2s`) |
 
+## Google Meet in Chrome (2026-12-10)
+Default settings (`mode=mic-or-camera on=2s off=15s poll=2s`). Log, trimmed:
+
+```
+15:18:17.852  camera "Integrated Camera: Integrated C (video0) by chrome (2537423)" IN USE  [listener]
+15:18:17.901  camera "Integrated Camera: Integrated C (video0)" idle    [listener]
+15:18:48.821  camera "… (video0) by chrome (2538820)" IN USE  [listener]     (pre-join checks)
+15:18:48.934  camera "… (video0)" idle    [listener]
+15:19:08.080  camera "… (video0) by chrome (2539589)" IN USE  [listener]     (joining)
+15:19:08.232  mic    "Ryzen HD Audio Controller Analog Stereo" IN USE  [listener]  apps: chrome (pid 6236)
+15:19:08.499  mic    "Ryzen HD Audio Controller Analog Stereo" idle    [listener]
+15:19:08.603  camera "… (video0)" idle    [listener]
+15:19:11.972  mic    "Ryzen HD Audio Controller Analog Stereo" IN USE  [listener]  apps: chrome (pid 6236)
+15:19:12.005  camera "… (video0) by chrome (2539589)" IN USE  [listener]
+15:19:12.089  camera "… (video0)" idle    [listener]
+15:19:13.972  >>> ON AIR
+15:19:31.349  camera "… (video0) by chrome (2540464)" IN USE  [listener]
+15:20:53.797  camera "… (video0)" idle    [listener]                          (camera turned off)
+15:21:27.311  mic    "Ryzen HD Audio Controller Analog Stereo" idle    [listener]   (left the call)
+15:21:42.312  <<< off
+summary after 3m39s: 14 listener events, 0 MISSED (found only by the poll), went ON AIR 1 times for 2m28s in total
+```
+
+| Case | Mic | Camera | Listener / MISSED | Apps line | Notes |
+|---|---|---|---|---|---|
+| Meet pre-join device checks | | 2 opens of 0.05–0.1 s | listener | | ignored by the 2 s settle: no ON AIR |
+| Joining | 2 opens (0.27 s, then held) | 3 short opens | listener | `chrome (pid 6236)` | ON AIR 2.0 s after the mic was held |
+| In the call: camera on then off, muted for a while | held throughout (2 min 15 s), muted included | 1 min 22 s | listener | | neither camera off nor muting ended the call |
+| Leaving | idle at once | | listener | | off 15.0 s later |
+
+Chrome's mic stays with one process (pid 6236); each camera open is a new process.
+
+**Muting:** muted in Meet for a while during the call, and the mic stayed "in use" without a gap
+(15:19:11 to 15:21:27). Chrome keeps the mic open while muted, so a muted call stays ON AIR.
+
 **Fix found:** the camera listener first waited 100 ms before rescanning, and the 2 s poll
 sometimes got there first, showing a false MISSED. It now rescans at once.
 
-Still to try on Linux: Google Meet in Chrome and Firefox (camera on, audio only), Zoom, Slack
+Still to try on Linux: Meet in Firefox, audio-only calls, Zoom, Slack
 huddle, Bluetooth headset (HFP mic) switching, a USB webcam being plugged in mid-call, sleep and
 wake, and dictation (OpenWhispr) as a false positive.
