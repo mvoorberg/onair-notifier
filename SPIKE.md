@@ -91,7 +91,9 @@ Integrated Camera (`/dev/video0`–`video3`; PipeWire also lists it as two `Vide
    2 s poll found nothing MISSED, in the scripted checks and in a real Google Meet call (14 of 14).
 3. **Default mode:** "mic or camera". In the Meet call the camera went off for the last 34 s
    while the mic stayed in use: "camera only" would have dropped the sign mid-call.
-4. **Mic apps list:** named the capturing program (`pw-record`, `chrome (pid 6236)`).
+4. **Mic apps list:** named the capturing program (`pw-record`, `chrome (pid 6236)`,
+   `open-whispr-app (pid 91817)`). **Needed:** dictation lights the sign (below), and the app name
+   is the only way to tell it from a call, so the notifier needs an ignore list.
 5. **Timings:** 2 s on filtered every one of Meet's short camera and mic opens before and while
    joining (0.05–0.5 s each); 15 s off ended exactly 15 s after leaving. ______ (more calls)
 
@@ -137,9 +139,35 @@ Chrome's mic stays with one process (pid 6236); each camera open is a new proces
 **Muting:** muted in Meet for a while during the call, and the mic stayed "in use" without a gap
 (15:19:11 to 15:21:27). Chrome keeps the mic open while muted, so a muted call stays ON AIR.
 
+## OpenWhispr dictation (2026-12-10)
+Default settings. One dictation of about 21 s. Log:
+
+```
+15:26:08.233  camera "Integrated Camera: Integrated C (video0) by open-whispr-app (2555771)" IN USE  [listener]
+15:26:08.302  camera "Integrated Camera: Integrated C (video0)" idle    [listener]
+15:26:08.378  mic    "Ryzen HD Audio Controller Analog Stereo" IN USE  [listener]  apps: open-whispr-app (pid 91817)
+15:26:10.379  >>> ON AIR
+15:26:29.911  mic    "Ryzen HD Audio Controller Analog Stereo" idle    [listener]
+15:26:31.393  camera "Integrated Camera: Integrated C (video0) by open-whispr-app (2556635)" IN USE  [listener]
+15:26:31.500  camera "Integrated Camera: Integrated C (video0)" idle    [listener]
+15:26:46.500  <<< off
+summary after 2m3s: 6 listener events, 0 MISSED (found only by the poll), went ON AIR 1 times for 36s in total
+```
+
+| Case | Mic | Camera | Listener / MISSED | Apps line | Would it light the sign? |
+|---|---|---|---|---|---|
+| OpenWhispr dictation, ~21 s | held 21.5 s | 0.07 s and 0.1 s opens, at the start and the end | listener | `open-whispr-app (pid 91817)` | **yes: ON AIR for 36 s** (21.5 s + the 15 s off delay) |
+| OpenWhispr, short phrase | | | | | not tested: under 2 s would be filtered, but dictation usually runs longer |
+
+**False positive.** No on-delay short enough for calls can filter a 20-second dictation, but the
+apps line names OpenWhispr as the only app on the mic. **Recommendation:** an ignore list. Mic use
+doesn't count when every app using it is on the list; known dictation apps are on it by default,
+with a menu item to add others. macOS 14.4+, Windows and Linux all name the apps. OpenWhispr's
+short camera opens (device checks, probably) are already filtered by the 2 s settle.
+
 **Fix found:** the camera listener first waited 100 ms before rescanning, and the 2 s poll
 sometimes got there first, showing a false MISSED. It now rescans at once.
 
 Still to try on Linux: Meet in Firefox, audio-only calls, Zoom, Slack
 huddle, Bluetooth headset (HFP mic) switching, a USB webcam being plugged in mid-call, sleep and
-wake, and dictation (OpenWhispr) as a false positive.
+wake, and a short OpenWhispr phrase.
