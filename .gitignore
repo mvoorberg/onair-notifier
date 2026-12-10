@@ -1,0 +1,4 @@
+/onair-spike
+/dist/
+*.log
+.DS_Store
