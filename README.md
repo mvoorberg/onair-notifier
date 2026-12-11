@@ -56,6 +56,58 @@ A crashed process can't report itself, so the next start does: a Go crash is wri
 `crash.log` in the log folder and sent then; a run that vanished without one (killed, or a crash
 in Windows code) is reported as "ended unexpectedly".
 
+## Build the macOS app
+
+```sh
+scripts/build-macos.sh                 # dist/OnAir Notifier.app and dist/OnAir-Notifier-<version>.dmg
+VERSION=1.0.0 scripts/build-macos.sh   # version defaults to the latest v* tag, else 0.0.0
+```
+
+It makes a universal (Apple silicon and Intel) menu bar app for macOS 12 and later, with the
+LogMonster key from `logmonster.key` if there is one. It needs Go and Xcode's command-line
+tools. Signing is ad-hoc by default: it runs on the Mac that built it, but Gatekeeper blocks it
+once downloaded. A release is signed with a Developer ID certificate and notarized:
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=onair-notary \
+  scripts/build-macos.sh
+```
+
+**Status:** the ad-hoc build works. The bundle ID `net.binaryops.onair-notifier` is registered
+(explicit, no capabilities); the certificate and notary profile below aren't set up yet, so
+signing with them is untried.
+
+### Setting up release signing (once)
+
+What it needs, from a paid Apple Developer Program membership:
+
+- **Developer ID Application certificate.** Only the Account Holder can create one. Easiest in
+  Xcode → Settings → Accounts → (team) → Manage Certificates → **+** → Developer ID Application,
+  which puts the certificate and its key in the login keychain. Export both as a
+  password-protected `.p12` and keep it safe: an account can only have a few. Check it's there:
+
+  ```sh
+  security find-identity -v -p codesigning   # want "Developer ID Application: Name (TEAMID)"
+  ```
+
+- **Notarization credentials**, saved in the keychain as the `onair-notary` profile. Make an
+  app-specific password at account.apple.com, then:
+
+  ```sh
+  xcrun notarytool store-credentials onair-notary --apple-id <Apple ID> --team-id <TEAMID>
+  ```
+
+  For CI, an App Store Connect API key (Users and Access → Integrations, Developer role) works
+  instead.
+
+Not needed: a provisioning profile, App Sandbox, or microphone or camera entitlements. The
+notifier only asks Core Audio and CoreMediaIO whether a device is running and never opens one.
+Leave the bundle ID's capabilities off: turning one on can make a provisioning profile necessary.
+
+The name in the signature, and in Gatekeeper's "downloaded from the internet" prompt, is the
+name the membership is enrolled under: a person for an individual membership, the company for
+an organization one (which needs a D-U-N-S number).
+
 ## Run the Phase 0 spike (macOS)
 
 You need Go 1.24+ and Apple's command-line tools:
