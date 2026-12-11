@@ -6,12 +6,33 @@ count. It only ever learns *whether* a device is in use. It never records, liste
 
 The full plan is `docs/plans/desktop-helper.md` in the `onair` repo.
 
-**Status: Phase 0 (spike).** This repo holds a command-line experiment for macOS, Windows and
-Linux that prints what the notifier would see. Nothing is sent to OnAir yet.
+**Status:** the Phase 0 spike is done on Linux and Windows. The tray app (`cmd/onair-notifier`)
+runs on Linux and builds for Windows. It can't talk to the sign until the OnAir server has its
+`helper` routes, so for now it logs what it would send. Go 1.24+.
+
+## Run the tray app (Linux)
+
+```sh
+go build -o dist/onair-notifier ./cmd/onair-notifier
+./dist/onair-notifier                                   # or -server http://localhost:3000
+```
+
+An icon appears in the tray: a grey ring when idle, a red disc on a call, pause bars when
+paused, and an amber ring if the mic and camera can't be watched. GNOME needs the AppIndicator
+extension (Ubuntu has it on). The menu shows the call state and the devices in use, and has
+**Pause for 1 hour**, **Detect** (microphone or camera, or camera only), **Start at login** and
+**Open OnAir**.
+
+- Settings: `~/.config/onair-notifier/config.json`. Log: `~/.cache/onair-notifier/notifier.log`.
+- The first run turns on start at login (`~/.config/autostart/onair-notifier.desktop`), pointing
+  at the binary you ran; `go run` builds are skipped. Untick it in the menu to remove it.
+- Only one copy runs at a time; a second one exits with "already running".
+- Windows: `GOOS=windows go build -ldflags -H=windowsgui -o dist/onair-notifier.exe ./cmd/onair-notifier`
+  (start at login uses the `HKCU\…\Run` key). macOS needs the cgo build on a Mac.
 
 ## Run the Phase 0 spike (macOS)
 
-You need Go 1.23+ and Apple's command-line tools:
+You need Go 1.24+ and Apple's command-line tools:
 
 ```sh
 brew install go            # or the installer from go.dev
@@ -40,7 +61,7 @@ tccutil reset Camera com.apple.Terminal
 
 ## Run the Phase 0 spike (Windows)
 
-Pure Go, no cgo or C compiler needed. You need Go 1.23+ (`winget install GoLang.Go`), then the
+Pure Go, no cgo or C compiler needed. You need Go 1.24+ (`winget install GoLang.Go`), then the
 same commands work in PowerShell:
 
 ```powershell
@@ -62,7 +83,7 @@ The plan's registry privacy log (`CapabilityAccessManager\ConsentStore`) is not 
 
 ## Run the Phase 0 spike (Linux)
 
-Pure Go, no cgo. You need Go 1.23+ and PipeWire, the default sound server on current Ubuntu,
+Pure Go, no cgo. You need Go 1.24+ and PipeWire, the default sound server on current Ubuntu,
 Fedora, Debian 12+ and most others (`pw-dump` comes with it):
 
 ```sh
@@ -86,11 +107,17 @@ Without PipeWire (PulseAudio only), cameras still work but microphones aren't wa
 ## Layout
 
 ```
+cmd/onair-notifier/         the tray app: menu, pause, settings, reporting
 cmd/onair-spike/            the Phase 0 command-line experiment
 internal/detect/            Detector: detect_darwin.m (Core Audio + CoreMediaIO, via cgo);
                             *_windows.go (WASAPI + Media Foundation, pure Go COM);
                             detect_linux.go (PipeWire + /dev/video* via inotify)
-internal/debounce/          on/off settle times (tested: go test ./...)
+internal/debounce/          on/off settle times
+internal/watch/             device events -> one debounced "on a call" answer, per mode
+internal/config/            settings file
+internal/autostart/         start at login (XDG autostart on Linux, Run key on Windows)
+internal/instance/          one copy per user (flock; a named mutex on Windows)
+internal/icon/              tray icons, drawn at startup
 ```
 
 ## Tests
