@@ -10,6 +10,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -31,12 +32,13 @@ import (
 	"github.com/mvoorberg/onair-notifier/internal/watch"
 )
 
-// Timings from the spike (SPIKE.md): 2 s filters device checks; 10 s rides
-// out headset switches (the spike used 15 s, which felt slow ending a call);
-// the poll is a backstop the listeners haven't needed.
+// Timings from the spike (SPIKE.md): 2 s filters device checks. Going off
+// waits 2 s too: the spike's 15 s (and then 10 s) felt slow ending a call, and
+// a brief flicker during a headset switch is the better trade. The poll is a
+// backstop the listeners haven't needed.
 const (
 	onDelay  = 2 * time.Second
-	offDelay = 10 * time.Second
+	offDelay = 2 * time.Second
 	poll     = 10 * time.Second
 	pauseFor = time.Hour
 )
@@ -91,12 +93,14 @@ func main() {
 	go func() { <-stop; systray.Quit() }()
 
 	log.Printf("started: version=%s os=%s mode=%s server=%s connected=%v", buildInfo(), osVersion(), a.watcher.Mode(), cfg.ServerURL(), a.client.Token != "")
-	remote.Send(remotelog.Info, "started", map[string]any{
+	settings, _ := json.Marshal(map[string]any{
 		"mode":      string(a.watcher.Mode()),
 		"server":    cfg.ServerURL(),
 		"connected": a.client.Token != "",
 	})
+	remote.Send(remotelog.Info, "started", map[string]any{"event": "started", "object": string(settings)})
 	systray.Run(a.onReady, a.onExit)
+	a.onExit() // macOS returns from Run without calling it
 }
 
 // firstRun turns on start at login the first time, unless this is a

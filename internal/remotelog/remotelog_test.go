@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type sink struct {
@@ -30,7 +32,7 @@ func TestSendMergesFields(t *testing.T) {
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 
-	l := New(srv.URL, map[string]any{"app": "onair-notifier", "os": "windows", "level": 99})
+	l := New(srv.URL, map[string]any{"app": "onair-notifier", "host": "desk", "level": 99})
 	l.Send(Error, "detect failed", map[string]any{"error": "boom"})
 	l.Flush(5 * time.Second)
 
@@ -38,7 +40,7 @@ func TestSendMergesFields(t *testing.T) {
 		t.Fatalf("got %d events, want 1", len(s.events))
 	}
 	ev := s.events[0]
-	for k, want := range map[string]any{"app": "onair-notifier", "os": "windows", "level": float64(Error), "message": "detect failed", "error": "boom"} {
+	for k, want := range map[string]any{"app": "onair-notifier", "host": "desk", "level": float64(Error), "message": "detect failed", "error": "boom"} {
 		if ev[k] != want {
 			t.Errorf("%s = %v, want %v", k, ev[k], want)
 		}
@@ -71,8 +73,35 @@ func TestRateLimit(t *testing.T) {
 	l.Send(Warn, "later", nil)
 	l.Flush(5 * time.Second)
 	last := s.events[len(s.events)-1]
-	if last["message"] != "later" || last["droppedBefore"] != float64(5) {
-		t.Errorf("next hour's event = %v, want message later with droppedBefore 5", last)
+	if want := "later (5 earlier events not sent)"; last["message"] != want {
+		t.Errorf("next hour's message = %v, want %q", last["message"], want)
+	}
+}
+
+func TestSendKeepsToAttributes(t *testing.T) {
+	s := &sink{}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	long := strings.Repeat("x", 300)
+	l := New(srv.URL, map[string]any{"pid": 1234, "version": "1.2.3"})
+	l.Send(Info, "hi", map[string]any{"event": long, "stack": long, "item": "about"})
+	l.Flush(5 * time.Second)
+
+	ev := s.events[0]
+	for _, k := range []string{"version", "item"} {
+		if _, ok := ev[k]; ok {
+			t.Errorf("sent %q, which LogMonster doesn't store", k)
+		}
+	}
+	if ev["pid"] != "1234" {
+		t.Errorf("pid = %#v, want the string 1234", ev["pid"])
+	}
+	if n := utf8.RuneCountInString(ev["event"].(string)); n != 255 {
+		t.Errorf("event is %d characters, want cut to 255", n)
+	}
+	if ev["stack"] != long {
+		t.Errorf("stack was cut; text attributes have no limit")
 	}
 }
 

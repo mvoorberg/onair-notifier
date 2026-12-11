@@ -34,14 +34,18 @@ type app struct {
 	detectDead bool  // nothing can be watched at all
 	pauseTimer *time.Timer
 	ready      bool
+	exitOnce   sync.Once // onExit's work runs once, however the app quits
 
 	tokens  token.Store
 	client  *api.Client // Token is "" until paired
 	sign    *api.Sign   // what the sign showed at the last sync; nil until the first
 	syncErr error       // why the last sync failed, if it did
 	pairing *api.Pairing
-	inCall  bool          // what this computer reports: on a call and not paused
-	wake    chan struct{} // asks the sync loop to sync now
+	// While pairing: pairDone closes when it ends, and pairStop cancels it.
+	pairDone <-chan struct{}
+	pairStop func()
+	inCall   bool          // what this computer reports: on a call and not paused
+	wake     chan struct{} // asks the sync loop to sync now
 
 	status, devices, signLine, toggle, pause, micOrCam, camOnly, login, connect, open, aboutItem, quit *systray.MenuItem
 }
@@ -57,7 +61,6 @@ func newApp(cfg config.Config, saveServer bool, dir string) *app {
 }
 
 func (a *app) onReady() {
-	systray.SetTitle("OnAir")
 	a.signLine = systray.AddMenuItem("Sign: not connected", "")
 	a.signLine.Disable()
 	a.toggle = systray.AddMenuItem("Go ON AIR", "Switch the sign, like its own button")
@@ -101,29 +104,65 @@ func (a *app) handleClicks() {
 	for {
 		select {
 		case <-a.toggle.ClickedCh:
+			a.mu.Lock()
+			on := a.sign == nil || !a.sign.Live()
+			a.mu.Unlock()
+			a.menuClick(map[bool]string{true: "turn sign on", false: "turn sign off"}[on])
 			go a.flip()
 		case <-a.pause.ClickedCh:
+			a.mu.Lock()
+			paused := a.cfg.Paused(time.Now())
+			a.mu.Unlock()
+			a.menuClick(map[bool]string{true: "resume", false: "pause"}[paused])
 			a.togglePause()
 		case <-a.micOrCam.ClickedCh:
+			a.menuClick("detect mic or camera")
 			a.setMode(watch.MicOrCamera)
 		case <-a.camOnly.ClickedCh:
+			a.menuClick("detect camera only")
 			a.setMode(watch.CameraOnly)
 		case <-a.login.ClickedCh:
+			a.menuClick(map[bool]string{true: "start at login off", false: "start at login on"}[autostart.Enabled()])
 			a.toggleLogin()
 		case <-a.connect.ClickedCh:
+			a.mu.Lock()
+			item := "connect"
+			switch {
+			case a.pairing != nil:
+				item = "show pairing code"
+			case a.client.Token != "":
+				item = "disconnect"
+			}
+			a.mu.Unlock()
+			a.menuClick(item)
 			go a.connectOrDisconnect()
 		case <-a.open.ClickedCh:
+			a.menuClick("open onair")
 			a.openURL(a.serverURL())
 		case <-a.aboutItem.ClickedCh:
+			a.menuClick("about")
 			go a.about()
 		case <-a.quit.ClickedCh:
+			a.menuClick("quit") // onExit sends it
 			systray.Quit()
 			return
 		}
 	}
 }
 
-func (a *app) onExit() {
+// menuClick records a menu choice, here and in LogMonster. item names what
+// the click did, which for some items depends on the state when clicked.
+func (a *app) menuClick(item string) {
+	log.Printf("menu: %s", item)
+	remote.Send(remotelog.Info, "menu: "+item, map[string]any{"event": "menu click"})
+}
+
+// onExit tells the sign, notes the clean quit and sends what's queued. systray
+// calls it on Linux and Windows; on macOS it doesn't (its Quit stops the event
+// loop rather than terminating the app), so main calls it too once Run returns.
+func (a *app) onExit() { a.exitOnce.Do(a.exit) }
+
+func (a *app) exit() {
 	a.mu.Lock()
 	c, inCall := a.client, a.inCall
 	a.mu.Unlock()
@@ -222,7 +261,12 @@ func (a *app) connectOrDisconnect() {
 	a.mu.Unlock()
 	switch {
 	case pairing != nil:
-		a.openURL(pairing.URL) // reopen the page, in case it was closed
+		// Bring back the page and the code, in case either was closed.
+		a.openURL(pairing.URL)
+		a.mu.Lock()
+		done, stop := a.pairDone, a.pairStop
+		a.mu.Unlock()
+		go showPairCode(*pairing, done, stop)
 	case c.Token != "":
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := c.Disconnect(ctx); err != nil && !errors.Is(err, api.ErrDisconnected) {
@@ -261,16 +305,36 @@ func (a *app) pair() {
 		return
 	}
 	log.Printf("pairing: code %s, waiting for it to be confirmed on the sign", p.Code)
+	done := make(chan struct{})
+	defer close(done) // takes the code window away, however pairing ends
+	stopped := make(chan struct{})
+	stop := sync.OnceFunc(func() { close(stopped) })
 	a.mu.Lock()
 	a.pairing = &p
+	a.pairDone, a.pairStop = done, stop
 	a.syncErr = nil
 	a.mu.Unlock()
 	a.update()
 	a.openURL(p.URL)
+	go func() {
+		// Where needed, give the browser a moment to come forward first, so the
+		// code opens on top of it (see pairDialogDelay).
+		select {
+		case <-time.After(pairDialogDelay):
+			showPairCode(p, done, stop)
+		case <-done:
+		}
+	}()
 
 	deadline := time.Now().Add(time.Duration(p.ExpiresIn) * time.Second)
 	for time.Now().Before(deadline) {
-		time.Sleep(3 * time.Second)
+		select {
+		case <-time.After(3 * time.Second):
+		case <-stopped:
+			log.Printf("pairing: cancelled")
+			a.endPairing()
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		tok, err := c.CheckPairing(ctx, p.ID)
 		cancel()
@@ -284,7 +348,7 @@ func (a *app) pair() {
 			errorf("saving the token: %v (connected until quit)", err)
 		}
 		a.mu.Lock()
-		a.pairing = nil
+		a.pairing, a.pairDone, a.pairStop = nil, nil, nil
 		a.client = api.New(base, tok)
 		a.sign, a.syncErr = nil, nil
 		a.mu.Unlock()
@@ -293,9 +357,14 @@ func (a *app) pair() {
 		a.update()
 		return
 	}
-	log.Printf("pairing: the code expired or was cancelled")
+	log.Printf("pairing: the code expired or was cancelled on the sign")
+	a.endPairing()
+}
+
+// endPairing forgets the pairing under way and updates the menu.
+func (a *app) endPairing() {
 	a.mu.Lock()
-	a.pairing = nil
+	a.pairing, a.pairDone, a.pairStop = nil, nil, nil
 	a.mu.Unlock()
 	a.update()
 }
@@ -469,6 +538,14 @@ func (a *app) update() {
 		a.toggle.Show()
 	} else {
 		a.toggle.Hide()
+	}
+	// While pairing, the code sits beside the icon: the menu closes when
+	// Connect… is clicked, and the code is needed to check against the sign.
+	// (macOS and Linux show it; Windows trays have no text, but the tooltip does.)
+	if a.pairing != nil {
+		systray.SetTitle(a.pairing.Code)
+	} else {
+		systray.SetTitle("")
 	}
 	switch {
 	case a.pairing != nil:

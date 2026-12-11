@@ -1,6 +1,6 @@
-// Package remotelog sends notable events (start-up, problems, crashes) to
-// LogMonster, so problems on other people's computers can be seen. It never
-// sends call state or which apps use the mic or camera.
+// Package remotelog sends notable events (start-up, menu clicks, problems,
+// crashes) to LogMonster, so problems on other people's computers can be seen.
+// It never sends call state or which apps use the mic or camera.
 //
 // Sending is in the background and never blocks the app: events queue, are
 // posted one at a time, and are dropped if the queue is full or more than
@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Key is the LogMonster ingest key, stamped in at build time with
@@ -34,6 +35,25 @@ const (
 	Warn  = 40
 	Error = 50
 	Fatal = 60
+)
+
+// Attributes are the only keys LogMonster stores, and whether each is a
+// string (at most 255 characters), text (any length) or an integer. Send drops
+// any other key, so put extra detail in "object" as stringified JSON.
+var Attributes = map[string]kind{
+	"level": integer, "duration": integer,
+	"message": text, "stack": text, "object": text,
+	"origin": str255, "tenant": str255, "agent": str255, "app": str255,
+	"host": str255, "instance": str255, "event": str255, "pid": str255,
+	"trace": str255, "error": str255, "created": str255,
+}
+
+type kind int
+
+const (
+	str255 kind = iota
+	text
+	integer
 )
 
 // MaxPerHour caps what one run sends, so a flapping network can't flood it.
@@ -81,6 +101,8 @@ func URL(key string) string {
 }
 
 // Send queues an event. fields may be nil; they override the base fields.
+// Keys outside Attributes are dropped (and logged here); strings are cut to
+// fit, and other values sent as strings where LogMonster wants one.
 func (l *Logger) Send(level int, message string, fields map[string]any) {
 	if l == nil {
 		return
@@ -106,8 +128,9 @@ func (l *Logger) Send(level int, message string, fields map[string]any) {
 		ev[k] = v
 	}
 	if l.dropped > 0 {
-		ev["droppedBefore"] = l.dropped
+		ev["message"] = fmt.Sprintf("%s (%d earlier events not sent)", message, l.dropped)
 	}
+	fit(ev)
 	l.wg.Add(1)
 	select {
 	case l.queue <- ev:
@@ -118,6 +141,29 @@ func (l *Logger) Send(level int, message string, fields map[string]any) {
 		l.dropped++
 	}
 	l.mu.Unlock()
+}
+
+// fit makes ev match Attributes.
+func fit(ev map[string]any) {
+	for k, v := range ev {
+		kd, ok := Attributes[k]
+		if !ok {
+			log.Printf("remote log: dropping %q, which LogMonster doesn't store", k)
+			delete(ev, k)
+			continue
+		}
+		if kd == integer {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			s = fmt.Sprint(v)
+		}
+		if kd == str255 && utf8.RuneCountInString(s) > 255 {
+			s = string([]rune(s)[:254]) + "…"
+		}
+		ev[k] = s
+	}
 }
 
 // Flush waits up to timeout for queued events to go, for use before quitting.

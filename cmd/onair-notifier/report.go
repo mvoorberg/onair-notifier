@@ -20,23 +20,24 @@ import (
 var remote *remotelog.Logger
 
 func startRemote() {
-	b := buildInfo()
 	host, _ := os.Hostname()
+	// LogMonster stores only its own attributes (remotelog.Attributes), so the
+	// build and the OS go together in agent.
 	remote = remotelog.New(remotelog.URL(remotelog.Key), map[string]any{
-		"app":       "onair-notifier",
-		"host":      host,
-		"pid":       os.Getpid(),
-		"version":   b.Version,
-		"commit":    b.Commit,
-		"modified":  b.Modified,
-		"go":        b.Go,
-		"os":        runtime.GOOS,
-		"arch":      runtime.GOARCH,
-		"osVersion": osVersion(),
+		"app":   "onair-notifier",
+		"agent": agent(buildInfo(), osVersion()),
+		"host":  host,
+		"pid":   strconv.Itoa(os.Getpid()),
 	})
 	if remote == nil {
 		log.Printf("remote logging off: no key in this build")
 	}
+}
+
+// agent describes this build and where it runs, in one string such as
+// "onair-notifier dev (2f71f49+changes); macOS 27.2.1 (26B131); darwin/arm64; go1.24.0".
+func agent(b build, osv string) string {
+	return fmt.Sprintf("onair-notifier %s; %s; %s/%s; go%s", b, osv, runtime.GOOS, runtime.GOARCH, b.Go)
 }
 
 // warnf and errorf log locally and to LogMonster.
@@ -75,10 +76,13 @@ func checkLastRun(dir string) {
 	switch {
 	case crash != "":
 		log.Printf("the last run crashed:\n%s", crash)
-		remote.Send(remotelog.Fatal, "crashed last run", map[string]any{"crash": crash, "lastRun": string(marker)})
+		remote.Send(remotelog.Fatal, "the last run crashed ("+strings.TrimSpace(string(marker))+")",
+			map[string]any{"event": "crash", "stack": crash})
 		os.Rename(crashPath, crashPath+".old")
 	case markerErr == nil:
-		errorf("the last run ended unexpectedly, without a crash report (%s)", strings.TrimSpace(string(marker)))
+		msg := "the last run ended unexpectedly, without a crash report (" + strings.TrimSpace(string(marker)) + ")"
+		log.Print(msg)
+		remote.Send(remotelog.Error, msg, map[string]any{"event": "unclean exit"})
 	}
 
 	f, err := os.OpenFile(crashPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
