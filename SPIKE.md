@@ -92,8 +92,8 @@ Integrated Camera (`/dev/video0`–`video3`; PipeWire also lists it as two `Vide
 3. **Default mode:** "mic or camera". In the Meet call the camera went off for the last 34 s
    while the mic stayed in use: "camera only" would have dropped the sign mid-call.
 4. **Mic apps list:** named the capturing program (`pw-record`, `chrome (pid 6236)`,
-   `open-whispr-app (pid 91817)`). **Needed:** dictation lights the sign (below), and the app name
-   is the only way to tell it from a call, so the notifier needs an ignore list.
+   `open-whispr-app (pid 91817)`). Dictation lights the sign (below), and the app name is the
+   only way to tell it from a call. **Decision:** live with it for now; an ignore list is deferred.
 5. **Timings:** 2 s on filtered every one of Meet's short camera and mic opens before and while
    joining (0.05–0.5 s each); 15 s off ended exactly 15 s after leaving. ______ (more calls)
 
@@ -160,10 +160,12 @@ summary after 2m3s: 6 listener events, 0 MISSED (found only by the poll), went O
 | OpenWhispr, short phrase | | | | | not tested: under 2 s would be filtered, but dictation usually runs longer |
 
 **False positive.** No on-delay short enough for calls can filter a 20-second dictation, but the
-apps line names OpenWhispr as the only app on the mic. **Recommendation:** an ignore list. Mic use
-doesn't count when every app using it is on the list; known dictation apps are on it by default,
-with a menu item to add others. macOS 14.4+, Windows and Linux all name the apps. OpenWhispr's
-short camera opens (device checks, probably) are already filtered by the 2 s settle.
+apps line names OpenWhispr as the only app on the mic. **Decision (2026-12-10):** a 36 s ON AIR
+after dictating is acceptable, so the first version has no ignore list. If it becomes a nuisance,
+add one later: mic use doesn't count when every app using it is on the list, with known dictation
+apps on it by default and a menu item to add others. macOS 14.4+, Windows and Linux all name the
+apps. OpenWhispr's short camera opens (device checks, probably) are already filtered by the 2 s
+settle.
 
 **Fix found:** the camera listener first waited 100 ms before rescanning, and the 2 s poll
 sometimes got there first, showing a false MISSED. It now rescans at once.
