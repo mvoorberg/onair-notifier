@@ -74,8 +74,9 @@ SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=onair-not
 ```
 
 **Status:** the ad-hoc build works. The bundle ID `net.binaryops.onair-notifier` is registered
-(explicit, no capabilities); the certificate and notary profile below aren't set up yet, so
-signing with them is untried.
+(explicit, no capabilities). The certificate exists (created 2026-12-11, expires 2028-01-10;
+identity `Developer ID Application: BinaryOps Software Inc. (4AKTATYBSZ)`); the notary profile
+isn't set up yet, so signing and notarizing are untried.
 
 ### Setting up release signing (once)
 
@@ -107,6 +108,31 @@ Leave the bundle ID's capabilities off: turning one on can make a provisioning p
 The name in the signature, and in Gatekeeper's "downloaded from the internet" prompt, is the
 name the membership is enrolled under: a person for an individual membership, the company for
 an organization one (which needs a D-U-N-S number).
+
+## Releasing
+
+Push a version tag; `.github/workflows/release.yml` does the rest:
+
+```sh
+git tag v1.2.0 && git push origin v1.2.0
+```
+
+It tests, cross-compiles Windows and Linux on Ubuntu, builds, signs and notarizes the Mac app with
+`scripts/build-macos.sh` on a macOS runner, then publishes a GitHub Release with
+`OnAir-Notifier-mac.dmg`, `onair-notifier-windows-amd64.exe`,
+`onair-notifier-linux-{amd64,arm64}.tar.gz` and `SHA256SUMS`. Running the workflow by hand builds
+and notarizes without releasing (the files are the run's artifacts).
+
+This repo is private, so people download through the OnAir server instead:
+`https://on-air.binaryops.net/api/download/<mac|windows|linux-amd64|linux-arm64>` redirects to the
+latest release's file, and `/api/download/latest` lists them (the server needs
+`NOTIFIER_RELEASES_TOKEN`; see the `onair` server README). The sign's About page links them.
+
+Repository secrets: `LOGMONSTER_KEY`; `MACOS_CERT_P12` (the Developer ID `.p12`, base64) and
+`MACOS_CERT_PASSWORD`; `APPLE_API_KEY` (the `.p8` file's contents), `APPLE_API_KEY_ID` and
+`APPLE_API_ISSUER`, from an App Store Connect API key (Users and Access → Integrations →
+Team Keys, role Developer). The Mac job uses about 10–15 runner minutes, billed at 10× on a
+private repo.
 
 ## Run the Phase 0 spike (macOS)
 
