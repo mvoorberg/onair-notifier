@@ -119,8 +119,10 @@ git tag v1.2.0 && git push origin v1.2.0
 
 It tests, cross-compiles Windows and Linux on Ubuntu, builds, signs and notarizes the Mac app with
 `scripts/build-macos.sh` on a macOS runner, then publishes a GitHub Release with
-`OnAir-Notifier-mac.dmg`, `onair-notifier-windows-amd64.exe`,
-`onair-notifier-linux-{amd64,arm64}.tar.gz` and `SHA256SUMS`. Running the workflow by hand builds
+`OnAir-Notifier-<version>-mac.dmg`, `onair-notifier-<version>-windows-amd64.exe`,
+`onair-notifier-<version>-linux-{amd64,arm64}.tar.gz`, Ubuntu/Debian packages
+`onair-notifier_<version>_{amd64,arm64}.deb` (made by `scripts/build-deb.sh`: the binary in
+`/usr/bin`, a menu entry and an icon) and `SHA256SUMS`. Running the workflow by hand builds
 and notarizes without releasing (the files are the run's artifacts).
 
 This repo is private, so people download through the OnAir server instead:

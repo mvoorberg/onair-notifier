@@ -52,13 +52,14 @@ jobs:
           ldflags="-s -w -X $MODULE/internal/api.Version=$VERSION -X $MODULE/internal/remotelog.Key=$LOGMONSTER_KEY"
           mkdir -p out stage
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$ldflags -H=windowsgui" \
-            -o out/onair-notifier-windows-amd64.exe ./cmd/onair-notifier
+            -o "out/onair-notifier-$VERSION-windows-amd64.exe" ./cmd/onair-notifier
           for arch in amd64 arm64; do
             GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$ldflags" -o stage/onair-notifier ./cmd/onair-notifier
-            tar -czf out/onair-notifier-linux-$arch.tar.gz -C stage onair-notifier
+            tar -czf "out/onair-notifier-$VERSION-linux-$arch.tar.gz" -C stage onair-notifier
+            bash scripts/build-deb.sh stage/onair-notifier "$arch" "$VERSION" out
           done
           ls -l out
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-linux
           path: out/*
@@ -112,8 +113,8 @@ jobs:
           printf '%s' "$LOGMONSTER_KEY" >logmonster.key
           scripts/build-macos.sh
           mkdir -p out
-          mv "dist/OnAir-Notifier-$VERSION.dmg" out/OnAir-Notifier-mac.dmg
-      - uses: actions/upload-artifact@v5
+          mv "dist/OnAir-Notifier-$VERSION.dmg" "out/OnAir-Notifier-$VERSION-mac.dmg"
+      - uses: actions/upload-artifact@v7
         with:
           name: mac
           path: out/*
@@ -129,7 +130,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
