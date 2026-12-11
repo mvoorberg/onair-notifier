@@ -55,7 +55,7 @@ func main() {
 	if err := instance.Lock(dir); err != nil {
 		fatal(err)
 	}
-	startRemote()
+	startRemote(dir)
 	checkLastRun(cacheDir)
 
 	cfg, err := config.Load("")

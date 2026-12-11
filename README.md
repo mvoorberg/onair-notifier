@@ -39,10 +39,13 @@ in the User-Agent the sign sees).
 
 Builds with a LogMonster key send start-ups, menu clicks, problems (can't reach the sign,
 detection or settings errors) and crashes. They use only LogMonster's own attributes: `app`,
-`host` and `pid`; `agent` for the version, commit, OS and Go version; `event` to group them
-(`started`, `menu click`, `crash`, `unclean exit`); `stack` for a crash; `object` for the
-settings at start-up. Any other key is dropped. They never send call state or which apps use
-the mic or camera. At most 30 events an hour; a build without a key sends nothing. The key is kept in the git-ignored `logmonster.key`:
+`host` and `pid`; `instance` for a random device ID made on first run (`device-id` in the
+settings folder), to tell computers apart; `agent` for the version, commit, OS and Go version;
+`event` to group them (`started`, `menu click`, `crash`, `unclean exit`); `stack` for a crash;
+`object` for the settings at start-up. Any other key is dropped. They never send call state or
+which apps use the mic or camera. At most 30 events an hour; a build without a key sends
+nothing.
+The key is kept in the git-ignored `logmonster.key`:
 
 ```powershell
 $key = (Get-Content logmonster.key -Raw).Trim()

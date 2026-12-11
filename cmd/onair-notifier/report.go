@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mvoorberg/onair-notifier/internal/deviceid"
 	"github.com/mvoorberg/onair-notifier/internal/remotelog"
 )
 
@@ -19,19 +20,27 @@ import (
 // nothing) when the build has no key.
 var remote *remotelog.Logger
 
-func startRemote() {
-	host, _ := os.Hostname()
-	// LogMonster stores only its own attributes (remotelog.Attributes), so the
-	// build and the OS go together in agent.
-	remote = remotelog.New(remotelog.URL(remotelog.Key), map[string]any{
-		"app":   "onair-notifier",
-		"agent": agent(buildInfo(), osVersion()),
-		"host":  host,
-		"pid":   strconv.Itoa(os.Getpid()),
-	})
-	if remote == nil {
+// startRemote starts remote logging. dir is the config folder, which keeps
+// this install's device ID.
+func startRemote(dir string) {
+	if remotelog.Key == "" {
 		log.Printf("remote logging off: no key in this build")
+		return
 	}
+	host, _ := os.Hostname()
+	id, err := deviceid.Get(dir)
+	if err != nil {
+		log.Printf("device ID: %v", err) // still sent if made, just not kept
+	}
+	// LogMonster stores only its own attributes (remotelog.Attributes): the
+	// device ID goes in instance, and the build and the OS together in agent.
+	remote = remotelog.New(remotelog.URL(remotelog.Key), map[string]any{
+		"app":      "onair-notifier",
+		"agent":    agent(buildInfo(), osVersion()),
+		"host":     host,
+		"instance": id,
+		"pid":      strconv.Itoa(os.Getpid()),
+	})
 }
 
 // agent describes this build and where it runs, in one string such as
