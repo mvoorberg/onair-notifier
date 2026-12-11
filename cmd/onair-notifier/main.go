@@ -27,14 +27,16 @@ import (
 	"github.com/mvoorberg/onair-notifier/internal/config"
 	"github.com/mvoorberg/onair-notifier/internal/detect"
 	"github.com/mvoorberg/onair-notifier/internal/instance"
+	"github.com/mvoorberg/onair-notifier/internal/remotelog"
 	"github.com/mvoorberg/onair-notifier/internal/watch"
 )
 
-// Timings from the spike (SPIKE.md): 2 s filters device checks, 15 s rides
-// out headset switches; the poll is a backstop the listeners haven't needed.
+// Timings from the spike (SPIKE.md): 2 s filters device checks; 10 s rides
+// out headset switches (the spike used 15 s, which felt slow ending a call);
+// the poll is a backstop the listeners haven't needed.
 const (
 	onDelay  = 2 * time.Second
-	offDelay = 15 * time.Second
+	offDelay = 10 * time.Second
 	poll     = 10 * time.Second
 	pauseFor = time.Hour
 )
@@ -47,14 +49,16 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	setupLog()
+	cacheDir = setupLog()
 	if err := instance.Lock(dir); err != nil {
 		fatal(err)
 	}
+	startRemote()
+	checkLastRun(cacheDir)
 
 	cfg, err := config.Load("")
 	if err != nil {
-		log.Printf("settings unreadable, using defaults: %v", err)
+		warnf("settings unreadable, using defaults: %v", err)
 	}
 	if *server != "" {
 		cfg.Server = strings.TrimRight(*server, "/")
@@ -64,7 +68,11 @@ func main() {
 
 	events, err := detect.Start()
 	if err != nil {
-		log.Printf("detect: %v", err)
+		if events == nil {
+			errorf("detect: %v", err)
+		} else {
+			warnf("detect: %v", err)
+		}
 		a.detectErr = err
 		a.detectDead = events == nil
 	}
@@ -82,7 +90,12 @@ func main() {
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	go func() { <-stop; systray.Quit() }()
 
-	log.Printf("started: mode=%s server=%s connected=%v", a.watcher.Mode(), cfg.ServerURL(), a.client.Token != "")
+	log.Printf("started: version=%s os=%s mode=%s server=%s connected=%v", buildInfo(), osVersion(), a.watcher.Mode(), cfg.ServerURL(), a.client.Token != "")
+	remote.Send(remotelog.Info, "started", map[string]any{
+		"mode":      string(a.watcher.Mode()),
+		"server":    cfg.ServerURL(),
+		"connected": a.client.Token != "",
+	})
 	systray.Run(a.onReady, a.onExit)
 }
 
@@ -114,22 +127,25 @@ func (a *app) registerLogin() error {
 		err = autostart.Enable(exe)
 	}
 	if err != nil {
-		log.Printf("start at login: %v", err)
+		warnf("start at login: %v", err)
 	}
 	return err
 }
 
+// cacheDir holds the log, crash report and run marker ("" if unavailable).
+var cacheDir string
+
 // setupLog writes to notifier.log in the cache folder (~/.cache/onair-notifier
-// on Linux) as well as stderr, keeping one older log.
-func setupLog() {
+// on Linux) as well as stderr, keeping one older log. It returns the folder.
+func setupLog() string {
 	log.SetFlags(log.LstdFlags)
 	base, err := os.UserCacheDir()
 	if err != nil {
-		return
+		return ""
 	}
 	dir := filepath.Join(base, "onair-notifier")
 	if os.MkdirAll(dir, 0o700) != nil {
-		return
+		return ""
 	}
 	p := filepath.Join(dir, "notifier.log")
 	if fi, err := os.Stat(p); err == nil && fi.Size() > 1<<20 {
@@ -137,9 +153,14 @@ func setupLog() {
 	}
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return
+		return dir
 	}
-	log.SetOutput(io.MultiWriter(os.Stderr, f))
+	logFile = p
+	// The file goes first: MultiWriter stops at the first failing writer, and a
+	// windowsgui build has no valid stderr. (Crashes go to crash.log, sent to
+	// LogMonster at the next start: see checkLastRun.)
+	log.SetOutput(io.MultiWriter(f, os.Stderr))
+	return dir
 }
 
 func fatal(err error) {

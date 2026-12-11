@@ -16,6 +16,7 @@ import (
 	"github.com/mvoorberg/onair-notifier/internal/autostart"
 	"github.com/mvoorberg/onair-notifier/internal/config"
 	"github.com/mvoorberg/onair-notifier/internal/icon"
+	"github.com/mvoorberg/onair-notifier/internal/remotelog"
 	"github.com/mvoorberg/onair-notifier/internal/token"
 	"github.com/mvoorberg/onair-notifier/internal/watch"
 )
@@ -42,14 +43,14 @@ type app struct {
 	inCall  bool          // what this computer reports: on a call and not paused
 	wake    chan struct{} // asks the sync loop to sync now
 
-	status, devices, signLine, toggle, pause, micOrCam, camOnly, login, connect, open, quit *systray.MenuItem
+	status, devices, signLine, toggle, pause, micOrCam, camOnly, login, connect, open, aboutItem, quit *systray.MenuItem
 }
 
 func newApp(cfg config.Config, saveServer bool, dir string) *app {
 	a := &app{cfg: cfg, saveServer: saveServer, tokens: token.Store{Dir: dir}, wake: make(chan struct{}, 1)}
 	tok, err := a.tokens.Get(cfg.ServerURL())
 	if err != nil {
-		log.Printf("reading the token: %v", err)
+		warnf("reading the token: %v", err)
 	}
 	a.client = api.New(cfg.ServerURL(), tok)
 	return a
@@ -82,6 +83,7 @@ func (a *app) onReady() {
 	a.connect = systray.AddMenuItem("Connect to OnAir…", "Pair this computer with your sign")
 	a.open = systray.AddMenuItem("Open OnAir", "Open the sign in your browser")
 	systray.AddSeparator()
+	a.aboutItem = systray.AddMenuItem("About OnAir Notifier…", "Version and where its files are")
 	a.quit = systray.AddMenuItem("Quit OnAir Notifier", "")
 
 	a.mu.Lock()
@@ -112,6 +114,8 @@ func (a *app) handleClicks() {
 			go a.connectOrDisconnect()
 		case <-a.open.ClickedCh:
 			a.openURL(a.serverURL())
+		case <-a.aboutItem.ClickedCh:
+			go a.about()
 		case <-a.quit.ClickedCh:
 			systray.Quit()
 			return
@@ -127,11 +131,13 @@ func (a *app) onExit() {
 		// Let the sign go straight away rather than after the heartbeat runs out.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if _, err := c.State(ctx, false); err != nil {
-			log.Printf("telling the sign: %v", err)
+			warnf("telling the sign at quit: %v", err)
 		}
 		cancel()
 	}
 	log.Printf("quit")
+	cleanExit(cacheDir)
+	remote.Flush(3 * time.Second)
 }
 
 // ---- Talking to the sign ----
@@ -172,16 +178,16 @@ func (a *app) gotSign(c *api.Client, sign api.Sign, err error) {
 	}
 	switch {
 	case errors.Is(err, api.ErrDisconnected):
-		log.Printf("the sign says this computer is no longer connected")
+		warnf("the sign says this computer is no longer connected")
 		a.forget()
 	case err != nil:
 		if a.syncErr == nil {
-			log.Printf("can't reach the sign: %v", err)
+			warnf("can't reach the sign: %v", err)
 		}
 		a.syncErr = err
 	default:
 		if a.syncErr != nil {
-			log.Printf("reached the sign again")
+			report(remotelog.Info, "reached the sign again")
 		}
 		if a.sign == nil || a.sign.Status != sign.Status || a.sign.Reason != sign.Reason {
 			log.Printf("sign: %s", describeSign(sign))
@@ -220,7 +226,7 @@ func (a *app) connectOrDisconnect() {
 	case c.Token != "":
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := c.Disconnect(ctx); err != nil && !errors.Is(err, api.ErrDisconnected) {
-			log.Printf("disconnecting on the server: %v (forgetting it here anyway)", err)
+			warnf("disconnecting on the server: %v (forgetting it here anyway)", err)
 		}
 		cancel()
 		a.mu.Lock()
@@ -247,7 +253,7 @@ func (a *app) pair() {
 	p, err := c.StartPairing(ctx, name)
 	cancel()
 	if err != nil {
-		log.Printf("connecting: %v", err)
+		warnf("connecting: %v", err)
 		a.mu.Lock()
 		a.syncErr = fmt.Errorf("couldn't start connecting: %w", err)
 		a.mu.Unlock()
@@ -275,7 +281,7 @@ func (a *app) pair() {
 			continue // still waiting, or a network blip
 		}
 		if err := a.tokens.Set(base, tok); err != nil {
-			log.Printf("saving the token: %v (connected until quit)", err)
+			errorf("saving the token: %v (connected until quit)", err)
 		}
 		a.mu.Lock()
 		a.pairing = nil
@@ -297,7 +303,7 @@ func (a *app) pair() {
 // forget drops the token. Called with mu held.
 func (a *app) forget() {
 	if err := a.tokens.Delete(a.client.Base); err != nil {
-		log.Printf("forgetting the token: %v", err)
+		warnf("forgetting the token: %v", err)
 	}
 	a.client = api.New(a.client.Base, "")
 	a.sign, a.syncErr = nil, nil
@@ -368,7 +374,7 @@ func (a *app) toggleLogin() {
 	if on {
 		err = a.registerLogin()
 	} else if err = autostart.Disable(); err != nil {
-		log.Printf("start at login: %v", err)
+		warnf("start at login: %v", err)
 	}
 	if err == nil {
 		a.mu.Lock()
@@ -389,7 +395,7 @@ func (a *app) save() {
 		}
 	}
 	if err := config.Save("", c); err != nil {
-		log.Printf("saving settings: %v", err)
+		warnf("saving settings: %v", err)
 	}
 }
 

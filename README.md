@@ -20,8 +20,13 @@ go build -o dist/onair-notifier ./cmd/onair-notifier
 An icon appears in the tray: a grey ring when idle, a red disc on a call, pause bars when
 paused, and an amber ring if the mic and camera can't be watched. GNOME needs the AppIndicator
 extension (Ubuntu has it on). The menu shows the call state and the devices in use, and has
-**Pause for 1 hour**, **Detect** (microphone or camera, or camera only), **Start at login** and
-**Open OnAir**.
+**Pause for 1 hour**, **Detect** (microphone or camera, or camera only), **Start at login**,
+**Open OnAir** and **About** (version, commit, and where the settings and log are; on Linux it
+needs `zenity` or `kdialog`).
+
+Builds say "development build" plus the git commit they came from. To stamp a release version,
+add `-ldflags "-X github.com/mvoorberg/onair-notifier/internal/api.Version=1.2.0"` (it also goes
+in the User-Agent the sign sees).
 
 - Settings: `~/.config/onair-notifier/config.json`. Log: `~/.cache/onair-notifier/notifier.log`.
 - The first run turns on start at login (`~/.config/autostart/onair-notifier.desktop`), pointing
@@ -29,6 +34,22 @@ extension (Ubuntu has it on). The menu shows the call state and the devices in u
 - Only one copy runs at a time; a second one exits with "already running".
 - Windows: `GOOS=windows go build -ldflags -H=windowsgui -o dist/onair-notifier.exe ./cmd/onair-notifier`
   (start at login uses the `HKCU\…\Run` key). macOS needs the cgo build on a Mac.
+
+### Remote logging (LogMonster)
+
+Builds with a LogMonster key send start-ups, problems (can't reach the sign, detection or
+settings errors) and crashes, each with the version, commit, Go version and OS. They never
+send call state or which apps use the mic or camera. At most 30 events an hour; a build
+without a key sends nothing. The key is kept in the git-ignored `logmonster.key`:
+
+```powershell
+$key = (Get-Content logmonster.key -Raw).Trim()
+go build -ldflags "-H=windowsgui -X github.com/mvoorberg/onair-notifier/internal/remotelog.Key=$key" -o dist/onair-notifier.exe ./cmd/onair-notifier
+```
+
+A crashed process can't report itself, so the next start does: a Go crash is written to
+`crash.log` in the log folder and sent then; a run that vanished without one (killed, or a crash
+in Windows code) is reported as "ended unexpectedly".
 
 ## Run the Phase 0 spike (macOS)
 

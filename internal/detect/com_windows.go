@@ -82,13 +82,21 @@ type goObject struct {
 	vtbl *uintptr
 }
 
+// newObject makes a COM object with the given vtable. The vtable is copied
+// into the same LocalAlloc block, right after the object. It must not stay in the Go slice: a pointer held only in memory the
+// garbage collector can't see doesn't keep the slice alive, so after the next
+// collection Windows would call through freed memory and the process would
+// die without a trace.
 func newObject(vtbl []uintptr) unsafe.Pointer {
-	mem, err := windows.LocalAlloc(windows.LPTR, uint32(unsafe.Sizeof(goObject{})))
+	word := unsafe.Sizeof(uintptr(0))
+	mem, err := windows.LocalAlloc(windows.LPTR, uint32(unsafe.Sizeof(goObject{})+uintptr(len(vtbl))*word))
 	if err != nil {
 		panic(err)
 	}
-	obj := (*goObject)(unsafe.Pointer(mem)) //nolint:govet // memory from LocalAlloc, not Go
-	obj.vtbl = &vtbl[0]
+	obj := (*goObject)(unsafe.Pointer(mem))                                                     //nolint:govet // memory from LocalAlloc, not Go
+	table := unsafe.Slice((*uintptr)(unsafe.Pointer(mem+unsafe.Sizeof(goObject{}))), len(vtbl)) //nolint:govet // likewise
+	copy(table, vtbl)
+	obj.vtbl = &table[0]
 	return unsafe.Pointer(obj)
 }
 
