@@ -20,8 +20,8 @@ func (k Kind) String() string {
 	return "mic"
 }
 
-// Source says how a state was learned. The spike compares Listener with Poll to
-// find out whether the operating system's change notifications can be trusted.
+// Source says how a state was learned. A change found only by Poll means the
+// operating system's notification was missed (see watch.Handle).
 type Source int
 
 const (

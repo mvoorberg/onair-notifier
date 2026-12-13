@@ -5,7 +5,7 @@ package detect
 import "errors"
 
 // ErrUnsupported: Phase 0 detects on macOS (built with cgo), Windows and Linux only.
-var ErrUnsupported = errors.New("detection works on macOS (built with cgo), Windows and Linux only in this spike")
+var ErrUnsupported = errors.New("detection works on macOS (built with cgo), Windows and Linux only")
 
 // Start begins watching devices. Events arrive on the returned channel.
 func Start() (<-chan Event, error) { return nil, ErrUnsupported }

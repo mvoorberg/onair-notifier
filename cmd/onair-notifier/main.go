@@ -11,6 +11,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -32,8 +33,8 @@ import (
 	"github.com/mvoorberg/onair-notifier/internal/watch"
 )
 
-// Timings from the spike (SPIKE.md): 2 s filters device checks. Going off
-// waits 2 s too: the spike's 15 s (and then 10 s) felt slow ending a call, and
+// Timings from early testing: 2 s filters device checks. Going off waits 2 s
+// too: 15 s (and then 10 s) felt slow ending a call, and
 // a brief flicker during a headset switch is the better trade. The poll is a
 // backstop the listeners haven't needed.
 const (
@@ -52,7 +53,9 @@ func main() {
 		fatal(err)
 	}
 	cacheDir = setupLog()
-	if err := instance.Lock(dir); err != nil {
+	if err := instance.Lock(dir); errors.Is(err, instance.ErrRunning) {
+		takeOver(dir) // returns once this copy holds the lock
+	} else if err != nil {
 		fatal(err)
 	}
 	startRemote(dir)

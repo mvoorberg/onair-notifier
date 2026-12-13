@@ -4,11 +4,9 @@ A small menu bar app that lights your [OnAir](https://on-air.binaryops.net) sign
 this computer's microphone or camera is in use, so calls that aren't on your calendar still
 count. It only ever learns *whether* a device is in use. It never records, listens or watches.
 
-The full plan is `docs/plans/desktop-helper.md` in the `onair` repo.
-
-**Status:** the Phase 0 spike is done on Linux and Windows. The tray app (`cmd/onair-notifier`)
-runs on Linux and builds for Windows. It can't talk to the sign until the OnAir server has its
-`helper` routes, so for now it logs what it would send. Go 1.24+.
+It runs on macOS 12+, Windows 10 and 11, and Linux with PipeWire. Downloads are on the
+[OnAir About page](https://on-air.binaryops.net/about.html#notifier). What it sends and stores is
+listed in [SECURITY.md](SECURITY.md). Building it needs Go 1.24+.
 
 ## Run the tray app (Linux)
 
@@ -31,7 +29,9 @@ in the User-Agent the sign sees).
 - Settings: `~/.config/onair-notifier/config.json`. Log: `~/.cache/onair-notifier/notifier.log`.
 - The first run turns on start at login (`~/.config/autostart/onair-notifier.desktop`), pointing
   at the binary you ran; `go run` builds are skipped. Untick it in the menu to remove it.
-- Only one copy runs at a time; a second one exits with "already running".
+- Only one copy runs at a time. A second one (say, a newly downloaded version) asks whether to
+  quit the running copy and take over; it finds older versions by program name. If it can't find
+  the running copy, it says where to look for its icon.
 - It tells the sign at once when a call starts or ends, and otherwise checks in every 5 s while
   the sign is lit, a meeting is near or it is on a call, else every 30 s. So a change made on the
   sign shows on the icon within 30 s when idle.
@@ -144,85 +144,35 @@ Repository secrets: `LOGMONSTER_KEY`; `MACOS_CERT_P12` (the Developer ID `.p12`,
 Team Keys, role Developer). The Mac job uses about 10–15 runner minutes, billed at 10× on a
 private repo.
 
-## Run the Phase 0 spike (macOS)
+## How detection works
 
-You need Go 1.24+ and Apple's command-line tools:
+The notifier never opens a microphone or camera, so no system permission is needed and nothing
+appears in the privacy settings' lists of apps using them. Each platform reports changes as they
+happen; a check every 10 s backs that up where the system allows.
 
-```sh
-brew install go            # or the installer from go.dev
-xcode-select --install     # clang and the macOS SDK, for the cgo part
-```
-
-Then:
-
-```sh
-go run ./cmd/onair-spike                    # mic or camera; 2s to go on, 15s to go off
-go run ./cmd/onair-spike -mode camera       # camera only
-go run ./cmd/onair-spike -poll 0            # trust the listeners alone (no backstop poll)
-go run ./cmd/onair-spike -on 0 -off 0       # see the raw, undebounced decision
-```
-
-Press Ctrl-C for a summary. Record what you see in [`SPIKE.md`](SPIKE.md).
-
-**Before the first run, check the permission question properly.** If your terminal app already
-has Microphone or Camera access (System Settings → Privacy & Security), macOS would never show a
-prompt, and the test proves nothing. Reset it first:
-
-```sh
-tccutil reset Microphone com.apple.Terminal   # or com.googlecode.iterm2, etc.
-tccutil reset Camera com.apple.Terminal
-```
-
-## Run the Phase 0 spike (Windows)
-
-Pure Go, no cgo or C compiler needed. You need Go 1.24+ (`winget install GoLang.Go`), then the
-same commands work in PowerShell:
-
-```powershell
-go run ./cmd/onair-spike
-go run ./cmd/onair-spike -mode camera
-```
-
-Windows needs no permission to watch: the spike never opens a device, so nothing appears under
-Settings → Privacy & security → Microphone / Camera. How it detects:
-
-- **Microphones:** WASAPI audio sessions. A mic is in use while any app's capture session on it is
-  Active. Windows calls back on session and device changes; the poll re-reads every session. The
-  apps line names each process (`chrome.exe (pid 1234)`).
-- **Cameras:** Media Foundation's sensor activity monitor (Windows 10 1703+), which reports which
-  processes stream from each camera. It works only by callback, so **cameras have no backstop poll**.
-
-The plan's registry privacy log (`CapabilityAccessManager\ConsentStore`) is not used. Windows 11
-26H2 no longer updates it: usage moved to an admin-only database.
-
-## Run the Phase 0 spike (Linux)
-
-Pure Go, no cgo. You need Go 1.24+ and PipeWire, the default sound server on current Ubuntu,
-Fedora, Debian 12+ and most others (`pw-dump` comes with it):
-
-```sh
-go run ./cmd/onair-spike
-go run ./cmd/onair-spike -mode camera
-```
-
-No permissions or root needed. How it detects:
-
-- **Microphones:** PipeWire. Each mic is an `Audio/Source` node, in use while its state is
-  `running`. `pw-dump --monitor` streams every change; the poll runs a one-off `pw-dump`. The apps
-  line names each capture stream's program and PID (`chrome (pid 1234)`). Apps recording what the
-  speakers play (visualisers, screen recorders) are left out of that list.
-- **Cameras:** `/dev/video*`. Browsers and most call apps open cameras directly, not through
-  PipeWire. inotify reports every open and close of those files, and `/proc` shows which
-  processes hold one, so each line names them (`… (video0) by chrome (1234)`). PipeWire
-  `Video/Source` nodes count too, for libcamera cameras that only PipeWire opens.
-
-Without PipeWire (PulseAudio only), cameras still work but microphones aren't watched yet.
+- **macOS:** Core Audio (is any input device running?) and CoreMediaIO (is any camera running?),
+  through the cgo code in `internal/detect/detect_darwin.m`. Needs Xcode's command-line tools to
+  build.
+- **Windows** (pure Go, no cgo):
+  - **Microphones:** WASAPI audio sessions. A mic is in use while any app's capture session on it
+    is Active. Windows calls back on session and device changes.
+  - **Cameras:** Media Foundation's sensor activity monitor (Windows 10 1703+), which reports which
+    processes stream from each camera. It works only by callback, so cameras have no backstop
+    check. The registry privacy log (`CapabilityAccessManager\ConsentStore`) isn't used: Windows 11
+    26H2 no longer updates it.
+- **Linux** (pure Go, no cgo; needs PipeWire, the default on current Ubuntu, Fedora and Debian 12+):
+  - **Microphones:** each mic is a PipeWire `Audio/Source` node, in use while its state is
+    `running`; `pw-dump --monitor` streams every change. Apps recording what the speakers play
+    (visualisers, screen recorders) don't count.
+  - **Cameras:** `/dev/video*`, since browsers and most call apps open cameras directly. inotify
+    reports every open and close, and `/proc` shows which processes hold one. PipeWire
+    `Video/Source` nodes count too, for libcamera cameras only PipeWire opens.
+  - Without PipeWire (PulseAudio only), cameras still work but microphones aren't watched.
 
 ## Layout
 
 ```
 cmd/onair-notifier/         the tray app: menu, pause, settings, reporting
-cmd/onair-spike/            the Phase 0 command-line experiment
 internal/detect/            Detector: detect_darwin.m (Core Audio + CoreMediaIO, via cgo);
                             *_windows.go (WASAPI + Media Foundation, pure Go COM);
                             detect_linux.go (PipeWire + /dev/video* via inotify)
