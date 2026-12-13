@@ -26,9 +26,13 @@ func (a *app) about() {
 	defer aboutOpen.Store(false)
 	a.mu.Lock()
 	server, connected := a.cfg.ServerURL(), a.client.Token != ""
+	latest := ""
+	if a.latest != nil {
+		latest = a.latest.Version
+	}
 	a.mu.Unlock()
 	settings, _ := config.Path("")
-	if err := showAbout("About OnAir Notifier", aboutText(buildInfo(), server, connected, settings, logFile)); err != nil {
+	if err := showAbout("About OnAir Notifier", aboutText(buildInfo(), latest, server, connected, settings, logFile)); err != nil {
 		warnf("about: %v", err)
 	}
 }
@@ -82,7 +86,8 @@ func (b build) String() string {
 	return s
 }
 
-func aboutText(b build, server string, connected bool, settings, logPath string) string {
+// latest is a newer release found by the update check, or "".
+func aboutText(b build, latest, server string, connected bool, settings, logPath string) string {
 	var t strings.Builder
 	if b.Version == "dev" {
 		t.WriteString("OnAir Notifier, development build\n")
@@ -99,7 +104,11 @@ func aboutText(b build, server string, connected bool, settings, logPath string)
 		}
 		t.WriteString("\n")
 	}
-	fmt.Fprintf(&t, "Go %s, %s\n\n", b.Go, b.Platform)
+	fmt.Fprintf(&t, "Go %s, %s\n", b.Go, b.Platform)
+	if latest != "" {
+		fmt.Fprintf(&t, "Version %s is available: choose Update available in the menu.\n", latest)
+	}
+	t.WriteString("\n")
 
 	state := "not connected"
 	if connected {

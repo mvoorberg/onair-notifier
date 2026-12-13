@@ -35,6 +35,11 @@ in the User-Agent the sign sees).
 - It tells the sign at once when a call starts or ends, and otherwise checks in every 5 s while
   the sign is lit, a meeting is near or it is on a call, else every 30 s. So a change made on the
   sign shows on the icon within 30 s when idle.
+- Release builds check the sign's server for a newer version (`/api/download/latest`) a minute
+  after starting and then once a day. When there is one, the menu shows **Update available:
+  version X…**, which opens the download for this computer (the `.deb` when installed in `/usr`,
+  else the archive), and About mentions it. Nothing is installed automatically. Development builds
+  don't check.
 - Windows: `GOOS=windows go build -ldflags -H=windowsgui -o dist/onair-notifier.exe ./cmd/onair-notifier`
   (start at login uses the `HKCU\…\Run` key). macOS needs the cgo build on a Mac.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/mvoorberg/onair-notifier/internal/icon"
 	"github.com/mvoorberg/onair-notifier/internal/remotelog"
 	"github.com/mvoorberg/onair-notifier/internal/token"
+	"github.com/mvoorberg/onair-notifier/internal/update"
 	"github.com/mvoorberg/onair-notifier/internal/watch"
 )
 
@@ -50,10 +52,11 @@ type app struct {
 	// While pairing: pairDone closes when it ends, and pairStop cancels it.
 	pairDone <-chan struct{}
 	pairStop func()
-	inCall   bool          // what this computer reports: on a call and not paused
-	wake     chan struct{} // asks the sync loop to sync now
+	inCall   bool            // what this computer reports: on a call and not paused
+	wake     chan struct{}   // asks the sync loop to sync now
+	latest   *update.Release // a newer version to offer, once found
 
-	status, devices, signLine, toggle, pause, micOrCam, camOnly, login, connect, open, aboutItem, quit *systray.MenuItem
+	status, devices, signLine, toggle, pause, micOrCam, camOnly, login, connect, open, updateItem, aboutItem, quit *systray.MenuItem
 }
 
 func newApp(cfg config.Config, saveServer bool, dir string) *app {
@@ -92,6 +95,8 @@ func (a *app) onReady() {
 	a.connect = systray.AddMenuItem("Connect to OnAir…", "Pair this computer with your sign")
 	a.open = systray.AddMenuItem("Open OnAir", "Open the sign in your browser")
 	systray.AddSeparator()
+	a.updateItem = systray.AddMenuItem("Update available…", "Download the newer version")
+	a.updateItem.Hide()
 	a.aboutItem = systray.AddMenuItem("About OnAir Notifier…", "Version and where its files are")
 	a.quit = systray.AddMenuItem("Quit OnAir Notifier", "")
 
@@ -104,6 +109,7 @@ func (a *app) onReady() {
 	a.update()
 	go a.handleClicks()
 	go a.syncLoop()
+	go a.updateLoop()
 }
 
 func (a *app) handleClicks() {
@@ -145,6 +151,14 @@ func (a *app) handleClicks() {
 		case <-a.open.ClickedCh:
 			a.menuClick("open onair")
 			a.openURL(a.serverURL())
+		case <-a.updateItem.ClickedCh:
+			a.menuClick("update")
+			a.mu.Lock()
+			r := a.latest
+			a.mu.Unlock()
+			if r != nil {
+				a.openURL(r.URL)
+			}
 		case <-a.aboutItem.ClickedCh:
 			a.menuClick("about")
 			go a.about()
@@ -629,5 +643,40 @@ func check(m *systray.MenuItem, on bool) {
 		m.Check()
 	} else {
 		m.Uncheck()
+	}
+}
+
+// Update checks: shortly after starting (not straight away, so a login burst
+// stays light), then once a day.
+const (
+	updateFirstCheck = time.Minute
+	updateEvery      = 24 * time.Hour
+)
+
+// updateLoop looks for a newer release and, when there is one, shows
+// "Update available" in the menu. It only offers the download.
+func (a *app) updateLoop() {
+	time.Sleep(updateFirstCheck)
+	client := &http.Client{Timeout: 15 * time.Second}
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		r, err := update.Check(ctx, client, a.serverURL(), api.Version)
+		cancel()
+		switch {
+		case err != nil:
+			log.Printf("update check: %v", err)
+		case r != nil:
+			a.mu.Lock()
+			isNew := a.latest == nil || a.latest.Version != r.Version
+			a.latest = r
+			a.mu.Unlock()
+			if isNew {
+				log.Printf("update available: %s", r.Version)
+				remote.Send(remotelog.Info, "update available: "+r.Version, map[string]any{"event": "update available"})
+				a.updateItem.SetTitle("Update available: version " + r.Version + "…")
+				a.updateItem.Show()
+			}
+		}
+		time.Sleep(updateEvery)
 	}
 }
