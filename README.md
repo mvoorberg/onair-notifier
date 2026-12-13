@@ -189,3 +189,7 @@ internal/icon/              tray icons, drawn at startup
 ```sh
 go test ./...    # runs anywhere; detection itself on macOS, Windows or Linux
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
