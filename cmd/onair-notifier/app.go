@@ -21,9 +21,15 @@ import (
 	"github.com/mvoorberg/onair-notifier/internal/watch"
 )
 
-// syncEvery is how often the notifier tells the sign it's alive (and whether
-// it's on a call), and so how quickly its icon follows a change made elsewhere.
-const syncEvery = 5 * time.Second
+// The notifier tells the sign at once when a call starts or ends. Otherwise it
+// checks in to say it's alive, and to keep its icon in step with changes made
+// elsewhere: every syncBusy while the sign is lit, a meeting is near or this
+// computer is on a call, else every syncIdle. syncIdle must stay well inside
+// the server's HELPER_STALE_SECONDS (180 s), or a call would be dropped.
+const (
+	syncBusy = 5 * time.Second
+	syncIdle = 30 * time.Second
+)
 
 type app struct {
 	mu         sync.Mutex
@@ -184,15 +190,25 @@ func (a *app) exit() {
 // syncLoop reports this computer's call state every few seconds (and at once
 // when it changes) and keeps the icon in step with the sign.
 func (a *app) syncLoop() {
-	tick := time.NewTicker(syncEvery)
-	defer tick.Stop()
 	for {
 		a.syncOnce()
+		wait := time.NewTimer(a.syncInterval())
 		select {
-		case <-tick.C:
+		case <-wait.C:
 		case <-a.wake:
+			wait.Stop()
 		}
 	}
+}
+
+// syncInterval is how long to wait before the next check-in.
+func (a *app) syncInterval() time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.inCall || (a.sign != nil && a.sign.Status != "idle") {
+		return syncBusy
+	}
+	return syncIdle
 }
 
 func (a *app) syncOnce() {

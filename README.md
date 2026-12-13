@@ -32,6 +32,9 @@ in the User-Agent the sign sees).
 - The first run turns on start at login (`~/.config/autostart/onair-notifier.desktop`), pointing
   at the binary you ran; `go run` builds are skipped. Untick it in the menu to remove it.
 - Only one copy runs at a time; a second one exits with "already running".
+- It tells the sign at once when a call starts or ends, and otherwise checks in every 5 s while
+  the sign is lit, a meeting is near or it is on a call, else every 30 s. So a change made on the
+  sign shows on the icon within 30 s when idle.
 - Windows: `GOOS=windows go build -ldflags -H=windowsgui -o dist/onair-notifier.exe ./cmd/onair-notifier`
   (start at login uses the `HKCU\…\Run` key). macOS needs the cgo build on a Mac.
 
