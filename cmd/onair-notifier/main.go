@@ -46,7 +46,11 @@ const (
 
 func main() {
 	server := flag.String("server", "", "the sign's address, for this run only (default: from settings, else "+config.DefaultServer+")")
+	quit := flag.Bool("quit", false, "ask any running copy to quit, then exit (the Windows installer runs this before replacing it)")
 	flag.Parse()
+	if *quit {
+		os.Exit(quitOthers())
+	}
 
 	dir, err := config.Dir()
 	if err != nil {

@@ -3,7 +3,7 @@
 ; It installs to %LOCALAPPDATA%\Programs\OnAir Notifier without asking for an
 ; administrator, adds a Start menu entry and an entry in Settings > Apps to
 ; remove it, and starts the notifier when it's done. Running a newer setup over
-; an older one replaces it in place: it stops the running notifier first.
+; an older one replaces it in place: it asks the running notifier to quit first.
 ;
 ; The notifier turns on start at login itself the first time it runs (and moves
 ; the login entry to wherever it now lives), so the installer leaves that alone;
@@ -107,24 +107,22 @@ begin
   Log(Format('taskkill %s: %d', [Args, Code]));
 end;
 
-{ Asks each running copy to quit, as Windows does at sign-out (taskkill without
-  /F closes its window), so it lets go of the sign and logs why it quit. Then
-  insists on any still there after 8 seconds: its quit may take 5. }
-procedure StopNotifier();
+{ Asks each running copy to quit, as Windows does at sign-out, so it lets go of
+  the sign and logs why it quit: Notifier is the program to do it with
+  (onair-notifier.exe -quit closes the copies' tray windows, and insists after
+  6 seconds). taskkill without /F can't: it closes another of their windows.
+  Then insists on anything left. }
+procedure StopNotifier(Notifier: String);
 var
   Pids: TArrayOfInteger;
-  I, Waited: Integer;
+  I, Code: Integer;
 begin
-  Pids := NotifierPids();
-  if GetArrayLength(Pids) = 0 then
+  if GetArrayLength(NotifierPids()) = 0 then
     Exit;
-  for I := 0 to GetArrayLength(Pids) - 1 do
-    TaskKill(Pids[I], False);
-  Waited := 0;
-  while (GetArrayLength(NotifierPids()) > 0) and (Waited < 8000) do
+  if FileExists(Notifier) then
   begin
-    Sleep(250);
-    Waited := Waited + 250;
+    Exec(Notifier, '-quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Log(Format('%s -quit: %d', [Notifier, Code]));
   end;
   Pids := NotifierPids();
   for I := 0 to GetArrayLength(Pids) - 1 do
@@ -133,8 +131,18 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Notifier: String;
 begin
-  StopNotifier();
+  { The new program, from this setup, does the asking: it knows how. }
+  Notifier := '';
+  try
+    ExtractTemporaryFile('onair-notifier.exe');
+    Notifier := ExpandConstant('{tmp}\onair-notifier.exe');
+  except
+    Log('Extracting the notifier failed: ' + GetExceptionMessage);
+  end;
+  StopNotifier(Notifier);
   Result := '';
 end;
 
@@ -142,7 +150,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
-    StopNotifier();
+    StopNotifier(ExpandConstant('{app}\onair-notifier.exe'));
     { Start at login, which the notifier turned on itself. Its settings and
       pairing stay, so installing it again picks up where it left off. }
     RegDeleteValue(HKEY_CURRENT_USER, RunKey, RunValue);

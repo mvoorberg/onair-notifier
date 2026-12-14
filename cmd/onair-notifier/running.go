@@ -57,6 +57,20 @@ func takeOver(dir string) {
 	}
 }
 
+// quitOthers asks every running copy to quit, insisting on any that don't,
+// and returns the exit status: 0 once none is left. The copies log why they
+// quit; this one writes nothing and shows nothing.
+func quitOthers() int {
+	code := 0
+	for _, pid := range otherCopies() {
+		if err := stopCopy(pid); err != nil {
+			fmt.Fprintf(os.Stderr, "stopping pid %d: %v\n", pid, err)
+			code = 1
+		}
+	}
+	return code
+}
+
 // message shows a dialog with just OK.
 func message(title, text string) {
 	if err := showAbout(title, text); err != nil {
