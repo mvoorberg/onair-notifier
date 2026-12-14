@@ -44,6 +44,14 @@ in the User-Agent the sign sees).
   don't check.
 - Windows: `GOOS=windows go build -ldflags -H=windowsgui -o dist/onair-notifier.exe ./cmd/onair-notifier`
   (start at login uses the `HKCU\…\Run` key). macOS needs the cgo build on a Mac.
+- Windows installer: `packaging/windows/onair-notifier.iss` (Inno Setup 6) wraps that exe in
+  `OnAir-Notifier-<version>-windows-setup.exe`. It installs for this person only, in
+  `%LOCALAPPDATA%\Programs\OnAir Notifier`, with no administrator prompt. It adds a Start menu
+  entry and an uninstaller, and stops any running copy before installing over it. Uninstalling
+  also turns off start at login, but keeps the settings and pairing. The release workflow builds
+  it; locally:
+  `iscc /DAppVersion=1.2.3 /DSourceExe=dist\onair-notifier.exe packaging\windows\onair-notifier.iss`.
+  Neither the exe nor the installer is code-signed, so SmartScreen warns about each new version.
 
 ### Remote logging (LogMonster)
 

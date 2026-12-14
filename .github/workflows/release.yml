@@ -1,4 +1,4 @@
-# Builds OnAir Notifier for Windows, Linux and macOS (signed and notarized).
+# Builds OnAir Notifier for Windows (exe and installer), Linux and macOS (signed and notarized).
 #
 # Push a tag like v1.2.0 to publish a GitHub Release, which the OnAir server's
 # /api/download/<platform> links redirect to. Run it by hand (Actions > Release
@@ -65,6 +65,38 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # The Windows installer (packaging/windows/onair-notifier.iss), around the exe
+  # the build job made. Inno Setup only runs on Windows.
+  windows-installer:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-linux
+          path: built
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem built -Filter 'onair-notifier-*-windows-amd64.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'no Windows exe from the build job' }
+          $version = $exe.Name -replace '^onair-notifier-(.+)-windows-amd64\.exe$', '$1'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { throw 'installing Inno Setup failed' }
+          }
+          New-Item -ItemType Directory -Force out | Out-Null
+          & $iscc "/DAppVersion=$version" "/DSourceExe=$($exe.FullName)" "/O$PWD\out" packaging\windows\onair-notifier.iss
+          if ($LASTEXITCODE) { throw "ISCC failed ($LASTEXITCODE)" }
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: out/*
+          if-no-files-found: error
+
   mac:
     needs: test
     runs-on: macos-latest
@@ -125,7 +157,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, mac]
+    needs: [build, windows-installer, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -11,7 +11,8 @@ import (
 func trayName() string { return "taskbar's notification area (open the ^ arrow if it's hidden)" }
 
 // otherCopies finds the other running copies by program name: the downloads
-// are named onair-notifier-<version>-windows-amd64.exe, so any version matches.
+// are named onair-notifier-<version>-windows-amd64.exe and the installed copy
+// onair-notifier.exe, so any version, installed or not, matches.
 func otherCopies() []uint32 {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
