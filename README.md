@@ -47,7 +47,8 @@ in the User-Agent the sign sees).
 - Windows installer: `packaging/windows/onair-notifier.iss` (Inno Setup 6) wraps that exe in
   `OnAir-Notifier-<version>-windows-setup.exe`. It installs for this person only, in
   `%LOCALAPPDATA%\Programs\OnAir Notifier`, with no administrator prompt. It adds a Start menu
-  entry and an uninstaller, and stops any running copy before installing over it. Uninstalling
+  entry and an uninstaller. Before installing over a running copy it runs `onair-notifier -quit`,
+  which asks every running copy to quit and forces any still there after 6 s. Uninstalling
   also turns off start at login, but keeps the settings and pairing. The release workflow builds
   it; locally:
   `iscc /DAppVersion=1.2.3 /DSourceExe=dist\onair-notifier.exe packaging\windows\onair-notifier.iss`.
