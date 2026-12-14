@@ -31,6 +31,20 @@ import (
 const (
 	syncBusy = 5 * time.Second
 	syncIdle = 30 * time.Second
+	// syncGap is the least time between check-ins, however often something asks
+	// for one, so no burst of events or call changes can flood the server.
+	syncGap = time.Second
+)
+
+// While the server's event stream is open it says at once when the sign is
+// switched, skipped or lit by a call, so the notifier checks in every syncIdle
+// (and when a meeting starts or ends) instead of every syncBusy. A dropped
+// stream is reopened after streamRetryMin, doubling up to streamRetryMax; a
+// server without one is asked again after streamNoServer.
+const (
+	streamRetryMin = 5 * time.Second
+	streamRetryMax = 5 * time.Minute
+	streamNoServer = 30 * time.Minute
 )
 
 type app struct {
@@ -50,11 +64,12 @@ type app struct {
 	syncErr error       // why the last sync failed, if it did
 	pairing *api.Pairing
 	// While pairing: pairDone closes when it ends, and pairStop cancels it.
-	pairDone <-chan struct{}
-	pairStop func()
-	inCall   bool            // what this computer reports: on a call and not paused
-	wake     chan struct{}   // asks the sync loop to sync now
-	latest   *update.Release // a newer version to offer, once found
+	pairDone  <-chan struct{}
+	pairStop  func()
+	inCall    bool            // what this computer reports: on a call and not paused
+	streaming bool            // the server's event stream is open for this client
+	wake      chan struct{}   // asks the sync loop to sync now
+	latest    *update.Release // a newer version to offer, once found
 
 	status, devices, signLine, toggle, pause, micOrCam, camOnly, login, connect, open, updateItem, aboutItem, quit *systray.MenuItem
 }
@@ -109,6 +124,7 @@ func (a *app) onReady() {
 	a.update()
 	go a.handleClicks()
 	go a.syncLoop()
+	go a.streamLoop()
 	go a.updateLoop()
 }
 
@@ -205,12 +221,14 @@ func (a *app) exit() {
 // when it changes) and keeps the icon in step with the sign.
 func (a *app) syncLoop() {
 	for {
+		started := time.Now()
 		a.syncOnce()
 		wait := time.NewTimer(a.syncInterval())
 		select {
 		case <-wait.C:
 		case <-a.wake:
 			wait.Stop()
+			time.Sleep(syncGap - time.Since(started)) // no-op once syncGap has passed
 		}
 	}
 }
@@ -219,10 +237,101 @@ func (a *app) syncLoop() {
 func (a *app) syncInterval() time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.streaming {
+		// Changes made elsewhere arrive as events; only the clock is left to
+		// watch: a meeting starting or ending.
+		wait := syncIdle
+		if a.sign != nil {
+			for _, at := range []*time.Time{a.sign.StartsAt, a.sign.EndsAt} {
+				if at == nil {
+					continue
+				}
+				if d := time.Until(*at) + time.Second; d > 0 && d < wait {
+					wait = d
+				}
+			}
+		}
+		return max(wait, syncGap)
+	}
 	if a.inCall || (a.sign != nil && a.sign.Status != "idle") {
 		return syncBusy
 	}
 	return syncIdle
+}
+
+// streamLoop keeps the server's event stream open while this computer is
+// connected, and checks in whenever it says something changed.
+func (a *app) streamLoop() {
+	retry := streamRetryMin
+	for {
+		a.mu.Lock()
+		c := a.client
+		a.mu.Unlock()
+		if c.Token == "" {
+			time.Sleep(streamRetryMin)
+			continue
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go a.cancelOnNewClient(ctx, c, cancel)
+		opened := time.Time{}
+		err := c.Events(ctx, func() {
+			opened = time.Now()
+			a.setStreaming(c, true)
+			a.syncNow() // anything may have changed while it was closed
+		}, a.syncNow)
+		cancel()
+		if a.setStreaming(c, false) {
+			log.Printf("event stream closed: %v", err)
+		}
+
+		var wait time.Duration
+		switch {
+		case errors.Is(err, api.ErrNoEvents):
+			wait = streamNoServer
+		case !opened.IsZero() && time.Since(opened) > time.Minute:
+			retry = streamRetryMin // it was working: a blip, come straight back
+			wait = retry
+		default:
+			wait = retry
+			retry = min(retry*2, streamRetryMax)
+		}
+		time.Sleep(wait)
+	}
+}
+
+// cancelOnNewClient ends c's stream once this computer is disconnected or re-paired.
+func (a *app) cancelOnNewClient(ctx context.Context, c *api.Client, cancel func()) {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			a.mu.Lock()
+			changed := a.client != c
+			a.mu.Unlock()
+			if changed {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// setStreaming records whether c's stream is open, and reports whether that changed.
+func (a *app) setStreaming(c *api.Client, on bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client != c || a.streaming == on {
+		return false
+	}
+	a.streaming = on
+	if on {
+		log.Printf("event stream open")
+	}
+	return true
 }
 
 func (a *app) syncOnce() {
@@ -380,7 +489,7 @@ func (a *app) pair() {
 		a.mu.Lock()
 		a.pairing, a.pairDone, a.pairStop = nil, nil, nil
 		a.client = api.New(base, tok)
-		a.sign, a.syncErr = nil, nil
+		a.sign, a.syncErr, a.streaming = nil, nil, false
 		a.mu.Unlock()
 		log.Printf("connected")
 		a.syncNow()
@@ -405,7 +514,7 @@ func (a *app) forget() {
 		warnf("forgetting the token: %v", err)
 	}
 	a.client = api.New(a.client.Base, "")
-	a.sign, a.syncErr = nil, nil
+	a.sign, a.syncErr, a.streaming = nil, nil, false
 }
 
 func (a *app) syncNow() {
