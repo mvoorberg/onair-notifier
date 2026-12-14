@@ -64,12 +64,14 @@ type app struct {
 	syncErr error       // why the last sync failed, if it did
 	pairing *api.Pairing
 	// While pairing: pairDone closes when it ends, and pairStop cancels it.
-	pairDone  <-chan struct{}
-	pairStop  func()
-	inCall    bool            // what this computer reports: on a call and not paused
-	streaming bool            // the server's event stream is open for this client
-	wake      chan struct{}   // asks the sync loop to sync now
-	latest    *update.Release // a newer version to offer, once found
+	pairDone   <-chan struct{}
+	pairStop   func()
+	inCall     bool            // what this computer reports: on a call and not paused
+	streaming  bool            // the server's event stream is open for this client
+	wake       chan struct{}   // asks the sync loop to sync now
+	latest     *update.Release // a newer version to offer, once found
+	started    time.Time       // when this run began, for the quit line
+	quitReason string          // why it is quitting, when it knows; set before systray.Quit
 
 	status, devices, signLine, toggle, pause, micOrCam, camOnly, login, connect, open, updateItem, aboutItem, quit *systray.MenuItem
 }
@@ -180,6 +182,7 @@ func (a *app) handleClicks() {
 			go a.about()
 		case <-a.quit.ClickedCh:
 			a.menuClick("quit") // onExit sends it
+			a.quitting("Quit chosen in the menu")
 			systray.Quit()
 			return
 		}
@@ -210,7 +213,19 @@ func (a *app) exit() {
 		}
 		cancel()
 	}
-	log.Printf("quit")
+	a.mu.Lock()
+	reason := a.quitReason
+	a.mu.Unlock()
+	if reason == "" {
+		// systray ended it: on Windows the window was asked to close (an
+		// installer or another copy taking over) or the session is ending.
+		reason = "asked to close by the system"
+	}
+	ran := "?"
+	if !a.started.IsZero() {
+		ran = time.Since(a.started).Round(time.Second).String()
+	}
+	report(remotelog.Info, "quit: %s (version %s, ran %s)", reason, buildInfo(), ran)
 	cleanExit(cacheDir)
 	remote.Flush(3 * time.Second)
 }
@@ -515,6 +530,15 @@ func (a *app) forget() {
 	}
 	a.client = api.New(a.client.Base, "")
 	a.sign, a.syncErr, a.streaming = nil, nil, false
+}
+
+// quitting records why the notifier is about to quit, for the quit line.
+func (a *app) quitting(reason string) {
+	a.mu.Lock()
+	if a.quitReason == "" {
+		a.quitReason = reason
+	}
+	a.mu.Unlock()
 }
 
 func (a *app) syncNow() {

@@ -63,15 +63,70 @@ const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   RunValue = 'OnAir Notifier';
 
-{ Stops every running copy, wherever it was started from: the downloads were
-  named onair-notifier-<version>-windows-amd64.exe, the installed one
-  onair-notifier.exe. Only this person's copies: taskkill can't stop others'. }
-procedure StopNotifier();
+{ This person's running copies of the notifier, by program name: the downloads
+  were named onair-notifier-<version>-windows-amd64.exe, the installed one
+  onair-notifier.exe. Not this installer: OnAir-Notifier-<version>-windows-setup.exe
+  and its .tmp start the same way, and stopping them stops the install. }
+function NotifierPids(): TArrayOfInteger;
 var
+  Wmi, Procs, P: Variant;
+  I, N: Integer;
+  Name: String;
+begin
+  SetArrayLength(Result, 0);
+  try
+    Wmi := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\CIMV2');
+    Procs := Wmi.ExecQuery('SELECT ProcessId, Name FROM Win32_Process WHERE Name LIKE ''onair-notifier%''');
+    for I := 0 to Procs.Count - 1 do
+    begin
+      P := Procs.ItemIndex(I);
+      Name := LowerCase(P.Name);
+      if (Pos('setup', Name) = 0) and (Copy(Name, Length(Name) - 3, 4) = '.exe') then
+      begin
+        N := GetArrayLength(Result);
+        SetArrayLength(Result, N + 1);
+        Result[N] := P.ProcessId;
+      end;
+    end;
+  except
+    Log('Listing running copies failed: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure TaskKill(Pid: Integer; Force: Boolean);
+var
+  Args: String;
   Code: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM onair-notifier*', '', SW_HIDE,
-    ewWaitUntilTerminated, Code);
+  Args := '/PID ' + IntToStr(Pid);
+  if Force then
+    Args := '/F ' + Args;
+  Exec(ExpandConstant('{sys}\taskkill.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Log(Format('taskkill %s: %d', [Args, Code]));
+end;
+
+{ Asks each running copy to quit, as Windows does at sign-out (taskkill without
+  /F closes its window), so it lets go of the sign and logs why it quit. Then
+  insists on any still there after 8 seconds: its quit may take 5. }
+procedure StopNotifier();
+var
+  Pids: TArrayOfInteger;
+  I, Waited: Integer;
+begin
+  Pids := NotifierPids();
+  if GetArrayLength(Pids) = 0 then
+    Exit;
+  for I := 0 to GetArrayLength(Pids) - 1 do
+    TaskKill(Pids[I], False);
+  Waited := 0;
+  while (GetArrayLength(NotifierPids()) > 0) and (Waited < 8000) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+  Pids := NotifierPids();
+  for I := 0 to GetArrayLength(Pids) - 1 do
+    TaskKill(Pids[I], True);
   Sleep(500); { let Windows let go of the file }
 end;
 

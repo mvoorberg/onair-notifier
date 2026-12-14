@@ -93,8 +93,13 @@ func main() {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	go func() { <-stop; systray.Quit() }()
+	go func() {
+		sig := <-stop
+		a.quitting("received " + sig.String())
+		systray.Quit()
+	}()
 
+	a.started = time.Now()
 	log.Printf("started: version=%s os=%s mode=%s server=%s connected=%v", buildInfo(), osVersion(), a.watcher.Mode(), cfg.ServerURL(), a.client.Token != "")
 	settings, _ := json.Marshal(map[string]any{
 		"mode":      string(a.watcher.Mode()),
