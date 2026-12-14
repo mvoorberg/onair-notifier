@@ -81,7 +81,8 @@ begin
     for I := 0 to Procs.Count - 1 do
     begin
       P := Procs.ItemIndex(I);
-      Name := LowerCase(P.Name);
+      Name := P.Name;
+      Name := LowerCase(Name);
       if (Pos('setup', Name) = 0) and (Copy(Name, Length(Name) - 3, 4) = '.exe') then
       begin
         N := GetArrayLength(Result);
