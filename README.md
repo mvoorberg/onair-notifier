@@ -32,9 +32,11 @@ in the User-Agent the sign sees).
 - Only one copy runs at a time. A second one (say, a newly downloaded version) asks whether to
   quit the running copy and take over; it finds older versions by program name. If it can't find
   the running copy, it says where to look for its icon.
-- It tells the sign at once when a call starts or ends, and otherwise checks in every 5 s while
-  the sign is lit, a meeting is near or it is on a call, else every 30 s. So a change made on the
-  sign shows on the icon within 30 s when idle.
+- It tells the sign at once when a call starts or ends. It also keeps the server's event stream
+  open, so a switch, skip or call made anywhere shows on the icon at once. Otherwise it checks in
+  every 30 s, and as a meeting starts or ends. If the stream is down (or the server has none), it
+  falls back to checking in every 5 s while the sign is lit, a meeting is near or it is on a call,
+  else every 30 s.
 - Release builds check the sign's server for a newer version (`/api/download/latest`) a minute
   after starting and then once a day. When there is one, the menu shows **Update available:
   version X…**, which opens the download for this computer (the `.deb` when installed in `/usr`,
