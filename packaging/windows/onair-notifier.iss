@@ -69,13 +69,14 @@ const
   and its .tmp start the same way, and stopping them stops the install. }
 function NotifierPids(): TArrayOfInteger;
 var
-  Wmi, Procs, P: Variant;
+  Locator, Wmi, Procs, P: Variant;
   I, N: Integer;
   Name: String;
 begin
   SetArrayLength(Result, 0);
   try
-    Wmi := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\CIMV2');
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Wmi := Locator.ConnectServer('.', 'root\CIMV2');
     Procs := Wmi.ExecQuery('SELECT ProcessId, Name FROM Win32_Process WHERE Name LIKE ''onair-notifier%''');
     for I := 0 to Procs.Count - 1 do
     begin
