@@ -62,7 +62,10 @@ type app struct {
 	client  *api.Client // Token is "" until paired
 	sign    *api.Sign   // what the sign showed at the last sync; nil until the first
 	syncErr error       // why the last sync failed, if it did
+	outage  outage      // the current run of failed syncs, for the log
 	pairing *api.Pairing
+	// lastLook is when checkWake last read the clock, to notice sleep.
+	lastLook time.Time
 	// While pairing: pairDone closes when it ends, and pairStop cancels it.
 	pairDone  <-chan struct{}
 	pairStop  func()
@@ -126,6 +129,7 @@ func (a *app) onReady() {
 	go a.syncLoop()
 	go a.streamLoop()
 	go a.updateLoop()
+	go a.wakeLoop()
 }
 
 func (a *app) handleClicks() {
@@ -335,6 +339,7 @@ func (a *app) setStreaming(c *api.Client, on bool) bool {
 }
 
 func (a *app) syncOnce() {
+	a.checkWake() // so a wake is logged before any failure it causes
 	a.mu.Lock()
 	c, inCall := a.client, a.inCall
 	a.mu.Unlock()
@@ -359,12 +364,18 @@ func (a *app) gotSign(c *api.Client, sign api.Sign, err error) {
 		warnf("the sign says this computer is no longer connected")
 		a.forget()
 	case err != nil:
-		if a.syncErr == nil {
-			warnf("can't reach the sign: %v", err)
+		begins, warn := a.outage.fail(time.Now())
+		switch {
+		case begins:
+			report(remotelog.Info, "can't reach the sign: %v", err)
+		case warn:
+			warnf("can't reach the sign for %s: %v", a.outage.lasted(time.Now()).Round(time.Second), err)
 		}
 		a.syncErr = err
 	default:
-		if a.syncErr != nil {
+		if d := a.outage.end(time.Now()); d > 0 {
+			report(remotelog.Info, "reached the sign again after %s", d.Round(time.Second))
+		} else if a.syncErr != nil {
 			report(remotelog.Info, "reached the sign again")
 		}
 		if a.sign == nil || a.sign.Status != sign.Status || a.sign.Reason != sign.Reason {
@@ -490,6 +501,7 @@ func (a *app) pair() {
 		a.pairing, a.pairDone, a.pairStop = nil, nil, nil
 		a.client = api.New(base, tok)
 		a.sign, a.syncErr, a.streaming = nil, nil, false
+		a.outage = outage{}
 		a.mu.Unlock()
 		log.Printf("connected")
 		a.syncNow()
@@ -515,6 +527,7 @@ func (a *app) forget() {
 	}
 	a.client = api.New(a.client.Base, "")
 	a.sign, a.syncErr, a.streaming = nil, nil, false
+	a.outage = outage{}
 }
 
 func (a *app) syncNow() {
