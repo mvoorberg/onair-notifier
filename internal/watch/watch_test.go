@@ -100,3 +100,20 @@ func TestUnreadableCountsAsIdle(t *testing.T) {
 	w.Handle(e)
 	expectNone(t, calls)
 }
+
+func TestAnyInUseIgnoresTheMode(t *testing.T) {
+	w, calls := newTest(MicOrCamera)
+	w.Handle(ev(detect.Mic, 1, true, detect.Listener))
+	expect(t, calls, true)
+	// Switching to camera only ends the call, but the mic is still in use:
+	// that's not a hang-up.
+	w.SetMode(CameraOnly)
+	expect(t, calls, false)
+	if !w.AnyInUse() {
+		t.Fatal("AnyInUse = false with the mic in use")
+	}
+	w.Handle(ev(detect.Mic, 1, false, detect.Listener))
+	if w.AnyInUse() {
+		t.Fatal("AnyInUse = true with nothing in use")
+	}
+}

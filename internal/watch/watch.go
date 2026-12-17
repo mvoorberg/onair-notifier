@@ -122,6 +122,20 @@ func (w *Watcher) InUse() []Device {
 	return list
 }
 
+// AnyInUse reports whether any microphone or camera is in use now, whatever the
+// mode and before debouncing. When a call ends with none in use, it was hung up,
+// rather than set aside by a switch to camera only.
+func (w *Watcher) AnyInUse() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, d := range w.devices {
+		if d.InUse {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Watcher) counts(d *Device) bool {
 	return d.InUse && (d.Kind == detect.Camera || w.mode == MicOrCamera)
 }

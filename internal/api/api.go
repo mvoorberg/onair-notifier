@@ -91,10 +91,17 @@ func (c *Client) CheckPairing(ctx context.Context, id string) (string, error) {
 }
 
 // State reports whether this computer is on a call, and returns what the sign
-// shows. It's also the heartbeat: send it every few seconds.
-func (c *Client) State(ctx context.Context, inCall bool) (Sign, error) {
+// shows. It's also the heartbeat: send it every few seconds. ended says the
+// last call was hung up (not set aside by a quit, pause or mode change): the
+// sign then ends the calendar meeting that call was for. It's ignored while
+// inCall is true.
+func (c *Client) State(ctx context.Context, inCall, ended bool) (Sign, error) {
+	body := map[string]bool{"inCall": inCall}
+	if ended && !inCall {
+		body["ended"] = true
+	}
 	var s Sign
-	err := c.do(ctx, http.MethodPut, "/api/helper/state", map[string]bool{"inCall": inCall}, &s)
+	err := c.do(ctx, http.MethodPut, "/api/helper/state", body, &s)
 	return s, err
 }
 

@@ -67,9 +67,12 @@ type app struct {
 	// lastLook is when checkWake last read the clock, to notice sleep.
 	lastLook time.Time
 	// While pairing: pairDone closes when it ends, and pairStop cancels it.
-	pairDone  <-chan struct{}
-	pairStop  func()
-	inCall    bool            // what this computer reports: on a call and not paused
+	pairDone <-chan struct{}
+	pairStop func()
+	inCall   bool // what this computer reports: on a call and not paused
+	// The last call was hung up: it ended with no mic or camera in use, rather
+	// than by a pause or a switch to camera only. Lets the sign end its meeting.
+	callEnded bool
 	streaming bool            // the server's event stream is open for this client
 	wake      chan struct{}   // asks the sync loop to sync now
 	latest    *update.Release // a newer version to offer, once found
@@ -209,7 +212,8 @@ func (a *app) exit() {
 	if c.Token != "" && inCall {
 		// Let the sign go straight away rather than after the heartbeat runs out.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if _, err := c.State(ctx, false); err != nil {
+		// Quitting isn't hanging up: the meeting stays on the sign.
+		if _, err := c.State(ctx, false, false); err != nil {
 			warnf("telling the sign at quit: %v", err)
 		}
 		cancel()
@@ -341,14 +345,14 @@ func (a *app) setStreaming(c *api.Client, on bool) bool {
 func (a *app) syncOnce() {
 	a.checkWake() // so a wake is logged before any failure it causes
 	a.mu.Lock()
-	c, inCall := a.client, a.inCall
+	c, inCall, ended := a.client, a.inCall, a.callEnded
 	a.mu.Unlock()
 	if c.Token == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	sign, err := c.State(ctx, inCall)
+	sign, err := c.State(ctx, inCall, ended)
 	a.gotSign(c, sign, err)
 }
 
@@ -634,9 +638,13 @@ func (a *app) update() {
 	onCall := a.watcher.OnCall()
 	if report := onCall && !paused; report != a.inCall {
 		a.inCall = report
-		if report {
+		a.callEnded = !report && !onCall && !a.watcher.AnyInUse()
+		switch {
+		case report:
 			log.Printf(">>> on a call")
-		} else {
+		case a.callEnded:
+			log.Printf("<<< not on a call (hung up)")
+		default:
 			log.Printf("<<< not on a call")
 		}
 		a.syncNow()

@@ -9,6 +9,9 @@ import (
 	"testing"
 )
 
+// lastState is the body of the latest PUT /api/helper/state the fake received.
+var lastState map[string]bool
+
 // fake is a tiny stand-in for the OnAir server's helper routes.
 func fake(t *testing.T) *httptest.Server {
 	confirmed := false
@@ -46,6 +49,7 @@ func fake(t *testing.T) *httptest.Server {
 		}
 		var b map[string]bool
 		json.NewDecoder(r.Body).Decode(&b)
+		lastState = b
 		inCall = b["inCall"]
 		status, reason := "idle", ""
 		if inCall {
@@ -90,9 +94,21 @@ func TestPairThenReport(t *testing.T) {
 	}
 
 	c.Token = tok
-	s, err := c.State(ctx, true)
+	s, err := c.State(ctx, true, true)
 	if err != nil || !s.Live() || s.Reason != "call" || s.CallFrom != "box" {
 		t.Fatalf("State: %+v, %v", s, err)
+	}
+	if _, sent := lastState["ended"]; sent {
+		t.Fatalf("ended sent while on a call: %v", lastState)
+	}
+	if _, err := c.State(ctx, false, true); err != nil || !lastState["ended"] {
+		t.Fatalf("hung up: sent %v, %v", lastState, err)
+	}
+	if _, err := c.State(ctx, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := lastState["ended"]; sent {
+		t.Fatalf("ended sent for a quit or pause: %v", lastState)
 	}
 	s, err = c.Switch(ctx, true)
 	if err != nil || !s.Live() || !s.ForceOn {
@@ -100,7 +116,7 @@ func TestPairThenReport(t *testing.T) {
 	}
 
 	c.Token = "wrong"
-	if _, err := c.State(ctx, false); !errors.Is(err, ErrDisconnected) {
+	if _, err := c.State(ctx, false, false); !errors.Is(err, ErrDisconnected) {
 		t.Fatalf("bad token: %v", err)
 	}
 }
