@@ -22,6 +22,12 @@ extension (Ubuntu has it on). The menu shows the call state and the devices in u
 **Open OnAir** and **About** (version, commit, and where the settings and log are; on Linux it
 needs `zenity` or `kdialog`).
 
+Hanging up a call ends the calendar meeting it was for, so a meeting that finishes early stops
+lighting the sign. The call has to have lasted 2 minutes and started no more than 5 minutes
+before the meeting. Muting doesn't count, since call apps keep the mic open, and neither do
+quitting, pausing or switching to camera only. A listen-only webinar never uses the mic or
+camera, so it stays on the sign until its calendar end.
+
 Builds say "development build" plus the git commit they came from. To stamp a release version,
 add `-ldflags "-X github.com/mvoorberg/onair-notifier/internal/api.Version=1.2.0"` (it also goes
 in the User-Agent the sign sees).
