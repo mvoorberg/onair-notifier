@@ -15,18 +15,27 @@ go build -o dist/onair-notifier ./cmd/onair-notifier
 ./dist/onair-notifier                                   # or -server http://localhost:3000
 ```
 
-An icon appears in the tray: a grey ring when idle, a red disc on a call, pause bars when
-paused, and an amber ring if the mic and camera can't be watched. GNOME needs the AppIndicator
-extension (Ubuntu has it on). The menu shows the call state and the devices in use, and has
-**Pause for 1 hour**, **Detect** (microphone or camera, or camera only), **Start at login**,
-**Open OnAir** and **About** (version, commit, and where the settings and log are; on Linux it
-needs `zenity` or `kdialog`).
+The OnAir logo appears in the tray. Once connected it matches the sign: grey when off, dim red
+when a meeting is about to start, full red when ON AIR (whatever put it there). Before it's
+connected it shows this computer's own call. A pause-bars badge means paused, an amber dot
+means a problem (the mic and camera can't be watched, or the sign can't be reached). GNOME
+needs the AppIndicator extension (Ubuntu has it on).
+
+The menu shows what the sign shows, with its **Go ON AIR** / **Turn off** switch; this
+computer's call state and the devices in use; **Pause for 1 hour**; **Detect microphone or
+camera** / **Detect camera only**; **Start at login**; **Connect to OnAir…** (or **Disconnect
+this computer**); **Open OnAir**; and **About** (version, commit, and where the settings and
+log are; on Linux it needs `zenity` or `kdialog`).
 
 Hanging up a call ends the calendar meeting it was for, so a meeting that finishes early stops
 lighting the sign. The call has to have lasted 2 minutes and started no more than 5 minutes
 before the meeting. Muting doesn't count, since call apps keep the mic open, and neither do
 quitting, pausing or switching to camera only. A listen-only webinar never uses the mic or
 camera, so it stays on the sign until its calendar end.
+
+**Connect to OnAir…** opens the sign in the browser with a code (`?pair=XXX-XXX`); confirm it
+there while signed in. The token goes in the Secret Service keyring (Windows: Credential
+Manager), or a `0600` file if there is none.
 
 Builds say "development build" plus the git commit they came from. To stamp a release version,
 add `-ldflags "-X github.com/mvoorberg/onair-notifier/internal/api.Version=1.2.0"` (it also goes
